@@ -1797,7 +1797,7 @@ dependencies = [
 
 [[package]]
 name = "my-mac-pulse"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "core-foundation",
  "core-foundation-sys",

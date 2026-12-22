@@ -214,7 +214,7 @@ export const english = {
   "点击左上角红色关闭按钮时的行为": "Choose what the red close button does.",
   "退居菜单栏常驻": "Keep in menu bar",
   "直接退出应用": "Quit the app",
-  "MyMacPulse v0.1.0 · 自动跟随 macOS 系统外观": "MyMacPulse v0.1.0 · Follows macOS appearance",
+  "MyMacPulse v1.0.1 · 自动跟随 macOS 系统外观": "MyMacPulse v1.0.1 · Follows macOS appearance",
   "就绪": "Ready",
   "准备中…": "Preparing…",
   "实时下载": "Live download",

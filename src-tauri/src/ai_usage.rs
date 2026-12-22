@@ -412,7 +412,7 @@ async fn fetch_gpt_quota_rpc(codex_bin: &Path) -> Result<GptQuotaSnapshot, Strin
         .ok_or_else(|| tr("无法打开 codex stdout", "Could not open codex stdout").to_string())?;
 
     let payload = concat!(
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"mymac-pulse","version":"0.1.0"}}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"mymac-pulse","version":"1.0.1"}}}"#,
         "\n",
         r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
         "\n",
