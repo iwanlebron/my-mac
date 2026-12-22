@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  System monitoring and developer tools for Apple Silicon Macs<br>
+  System monitoring and developer tools for Apple Silicon and Intel Macs<br>
   <strong>macOS · Tauri 2 · Rust · React 19</strong> · <a href="LICENSE">MIT License</a>
 </p>
 
@@ -17,7 +17,7 @@ Choose one metric to display in the macOS menu bar with MyMacPulse. Track networ
 
 ## Run from source
 
-On an Apple Silicon Mac, install Xcode Command Line Tools, stable Rust with Cargo, and Bun. The project includes the Tauri CLI. The first launch compiles the Rust dependencies.
+On your Mac, install Xcode Command Line Tools, stable Rust with Cargo, and Bun. The project includes the Tauri CLI. The first launch compiles the Rust dependencies. Some hardware metrics require Apple Silicon.
 
 ```bash
 git clone https://github.com/iwanlebron/my-mac.git
@@ -52,9 +52,12 @@ Homebrew, Docker, and the AI command-line tools are optional. You can monitor ha
 
 ## Build and test
 
+The Universal 2 release uses one DMG for both Apple Silicon and Intel Macs. Before your first universal build, run `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
+
 | Command | Purpose |
 | --- | --- |
-| `bun run tauri build` | Build and package the desktop app. The default output directory is `src-tauri/target/release/bundle/`. |
+| `bun run build:universal` | Build the universal DMG in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. |
+| `bun run tauri build` | Build for the host architecture in `src-tauri/target/release/bundle/`. |
 | `bun run build` | Type-check and build the frontend. |
 | `bun test` | Run the language and formatting tests. |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Run the Rust tests. Some tests require local hardware and existing AI session data. The live bandwidth test is skipped by default. |

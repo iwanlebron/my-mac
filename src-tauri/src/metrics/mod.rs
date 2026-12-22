@@ -202,44 +202,26 @@ impl HardwareSampler {
     }
 }
 
-pub fn format_bytes_human(bytes: u64) -> String {
-    if bytes >= 1_099_511_627_776 {
-        format!("{:.1} TB", bytes as f64 / 1_099_511_627_776.0)
-    } else if bytes >= 1_073_741_824 {
-        format!("{:.1} GB", bytes as f64 / 1_073_741_824.0)
-    } else if bytes >= 1_048_576 {
-        format!("{:.0} MB", bytes as f64 / 1_048_576.0)
-    } else if bytes >= 1024 {
-        format!("{:.0} KB", bytes as f64 / 1024.0)
+fn format_compact_speed(bps: f64) -> String {
+    let v = bps.max(0.0);
+    if v >= 1_073_741_824.0 {
+        format!("{:.1}G/s", v / 1_073_741_824.0)
+    } else if v >= 1_048_576.0 {
+        format!("{:.1}M/s", v / 1_048_576.0)
+    } else if v >= 1024.0 {
+        format!("{:.0}K/s", v / 1024.0)
     } else {
-        format!("{bytes} B")
-    }
-}
-
-pub fn format_speed_human(bps: f64) -> String {
-    if bps >= 1_073_741_824.0 {
-        format!("{:.2} GB/s", bps / 1_073_741_824.0)
-    } else if bps >= 1_048_576.0 {
-        format!("{:.1} MB/s", bps / 1_048_576.0)
-    } else if bps >= 1024.0 {
-        format!("{:.0} KB/s", bps / 1024.0)
-    } else {
-        format!("{:.0} B/s", bps.max(0.0))
+        format!("{:.0}B/s", v)
     }
 }
 
 pub fn format_tray_title(snap: &SystemSnapshot, cfg: &TrayDisplayConfig) -> String {
     match cfg.mode.as_str() {
-        "net" => {
-            let rx = snap.network.rx_bytes_per_sec;
-            if rx >= 1_048_576.0 {
-                format!(" ↓{:.1}M/s", rx / 1_048_576.0)
-            } else if rx >= 1024.0 {
-                format!(" ↓{:.0}K/s", rx / 1024.0)
-            } else {
-                format!(" ↓{:.0}B/s", rx)
-            }
-        }
+        "net" => format!(
+            " ↑{} ↓{}",
+            format_compact_speed(snap.network.tx_bytes_per_sec),
+            format_compact_speed(snap.network.rx_bytes_per_sec)
+        ),
         "cpu" => format!(" {:2.0}%", snap.cpu.total_usage),
         "mem" => format!(" {:2.0}%", snap.memory.usage_percent),
         "gpu" => format!(" {:2.0}%", snap.gpu.device_utilization),
@@ -277,6 +259,17 @@ pub fn set_tray_config(
     save_persisted_config(&config).map_err(|e| e.to_string())?;
     *current = config.clone();
     drop(current);
+    let latest = state
+        .history
+        .lock()
+        .ok()
+        .and_then(|h| h.back().cloned());
+    if let Some(snap) = latest {
+        let title = format_tray_title(&snap, &config);
+        if let Some(t) = app.tray_by_id(crate::tray::MAIN_TRAY_ID) {
+            let _ = t.set_title(Some(&title));
+        }
+    }
     if i18n::apply(config.language) {
         crate::update_language(&app);
     }
@@ -286,6 +279,23 @@ pub fn set_tray_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_net_title_shows_both_upload_and_download() {
+        let mut sampler = HardwareSampler::new();
+        let mut snap = sampler.sample();
+        snap.network.tx_bytes_per_sec = 20.0 * 1024.0;
+        snap.network.rx_bytes_per_sec = 210.0 * 1024.0;
+        let cfg = TrayDisplayConfig {
+            mode: "net".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(format_tray_title(&snap, &cfg), " ↑20K/s ↓210K/s");
+
+        snap.network.tx_bytes_per_sec = 2.5 * 1_048_576.0;
+        snap.network.rx_bytes_per_sec = 1.2 * 1_073_741_824.0;
+        assert_eq!(format_tray_title(&snap, &cfg), " ↑2.5M/s ↓1.2G/s");
+    }
 
     #[test]
     fn language_defaults_to_system_and_preserves_existing_preferences() {

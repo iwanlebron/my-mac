@@ -45,6 +45,12 @@
   --mac-track: rgba(0, 0, 0, 0.08);
   --mac-scroll-thumb: rgba(0, 0, 0, 0.18);
   --mac-console-bg: #1c1c1e;
+  --mac-popover-tint: rgba(246, 246, 248, 0.42);
+  --mac-popover-tile: rgba(255, 255, 255, 0.66);
+  --mac-popover-tile-hover: rgba(255, 255, 255, 0.86);
+  --mac-popover-tile-border: rgba(0, 0, 0, 0.075);
+  --mac-popover-tile-shadow: 0 1px 2px rgba(0, 0, 0, 0.045), inset 0 0.5px 0 rgba(255, 255, 255, 0.65);
+  --mac-popover-border: rgba(0, 0, 0, 0.12);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -89,6 +95,12 @@
     --mac-track: rgba(255, 255, 255, 0.11);
     --mac-scroll-thumb: rgba(255, 255, 255, 0.20);
     --mac-console-bg: #141416;
+    --mac-popover-tint: rgba(28, 28, 30, 0.38);
+    --mac-popover-tile: rgba(255, 255, 255, 0.085);
+    --mac-popover-tile-hover: rgba(255, 255, 255, 0.13);
+    --mac-popover-tile-border: rgba(255, 255, 255, 0.11);
+    --mac-popover-tile-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+    --mac-popover-border: rgba(255, 255, 255, 0.14);
   }
 }
 
@@ -119,6 +131,18 @@
 .mac-subcard {
   background: var(--mac-grouped);
   border-radius: 8px;
+}
+
+.mac-popover-tile {
+  background: var(--mac-popover-tile);
+  border: 0.5px solid var(--mac-popover-tile-border);
+  box-shadow: var(--mac-popover-tile-shadow);
+  border-radius: 12px;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.mac-popover-tile-interactive:hover {
+  background: var(--mac-popover-tile-hover);
 }
 
 .mac-segmented {

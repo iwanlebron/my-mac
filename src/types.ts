@@ -231,6 +231,24 @@ export interface DockerDiskUsage {
   reclaimable: string;
 }
 
+export interface DockerEngineStatus {
+  has_docker: boolean;
+  has_orbstack: boolean;
+  has_docker_desktop: boolean;
+  running: boolean;
+  engine_name: string;
+  server_version: string;
+  running_count: number;
+  total: number;
+  error: string | null;
+}
+
+export interface TrayDevStatus {
+  services: BrewService[] | null;
+  docker: DockerEngineStatus | null;
+  quotas: AiQuotasResponse | null;
+}
+
 export interface DockerOverview {
   has_docker: boolean;
   has_orbstack: boolean;

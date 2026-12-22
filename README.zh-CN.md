@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  面向 Apple Silicon Mac 的菜单栏监控与开发工具管理应用<br>
+  适用于 Apple Silicon 和 Intel Mac 的菜单栏监控与开发工具管理应用<br>
   <strong>macOS · Tauri 2 · Rust · React 19</strong> · <a href="LICENSE">MIT License</a>
 </p>
 
@@ -17,7 +17,7 @@ MyMacPulse 可以把网速、CPU、内存、GPU 占用或芯片温度放在 macO
 
 ## 从源码运行
 
-在 Apple Silicon Mac 上准备好 Xcode Command Line Tools、Rust 稳定版（含 Cargo）和 Bun。项目已包含 Tauri CLI，首次运行会编译 Rust 依赖。
+在 Mac 上准备好 Xcode Command Line Tools、Rust 稳定版（含 Cargo）和 Bun。项目已包含 Tauri CLI，首次运行会编译 Rust 依赖。部分硬件指标仅适用于 Apple Silicon。
 
 ```bash
 git clone https://github.com/iwanlebron/my-mac.git
@@ -52,9 +52,12 @@ Homebrew、Docker 和 AI 命令行工具按需安装。只看硬件指标时可�
 
 ## 构建与测试
 
+正式版使用 Universal 2，同一个 DMG 可用于 Apple Silicon 和 Intel Mac。首次打包前运行 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`。
+
 | 命令 | 用途 |
 | --- | --- |
-| `bun run tauri build` | 编译并打包桌面应用，默认输出到 `src-tauri/target/release/bundle/`。 |
+| `bun run build:universal` | 生成通用安装包，输出到 `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`。 |
+| `bun run tauri build` | 按本机架构打包，默认输出到 `src-tauri/target/release/bundle/`。 |
 | `bun run build` | 运行 TypeScript 检查并构建前端。 |
 | `bun test` | 运行中英文文案和格式化测试。 |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | 运行 Rust 测试。部分测试依赖本机硬件和已有的 AI 会话记录，真实带宽测试默认跳过。 |

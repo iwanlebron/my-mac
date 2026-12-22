@@ -1,5 +1,5 @@
 import { useI18n } from "../i18n";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRead } from "../utils/read";
 import { useRead } from "../utils/useRead";
 import { invoke } from "@tauri-apps/api/core";
@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { DockerDiskUsage, DockerLogEvent, DockerOverview, DockerStats } from "../types";
 import { TerminalDrawer, type TerminalHandle } from "../components/TerminalDrawer";
+import { groupDockerImages } from "../utils/dockerImages";
 import { extractLocalhostPort } from "../utils/format";
 
 const overviewRead = createRead(() => invoke<DockerOverview>("get_docker_overview"));
@@ -33,6 +34,8 @@ export const DockerView: React.FC = () => {
   const { data: overview, loading, refresh: loadOverview } = useRead(
     overviewRead, (e) => setToast(`${t("获取 Docker 状态失败:")} ${e}`),
   );
+  const images = useMemo(() => groupDockerImages(overview?.images ?? []), [overview?.images]);
+  const [choosingTag, setChoosingTag] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<"containers" | "images" | "volumes">("containers");
   const [busy, setBusy] = useState<string | null>(null);
   const [pullName, setPullName] = useState("");
@@ -46,6 +49,7 @@ export const DockerView: React.FC = () => {
   const [diskUsage, setDiskUsage] = useState<DockerDiskUsage[] | null>(null);
 
   useEffect(() => {
+    setChoosingTag(null);
     if (!overview?.running) return;
 
     let active = true;
@@ -157,6 +161,19 @@ export const DockerView: React.FC = () => {
     }
   };
 
+  const removeImage = async (reference: string) => {
+    setBusy("remove-image");
+    setChoosingTag(null);
+    try {
+      await invoke("remove_docker_image", { id: reference, force: false });
+      await loadOverview();
+    } catch (e) {
+      setToast(`${t("删除镜像失败:")} ${e}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handlePrune = async (scope: "build_cache" | "unused_containers_images" | "system_deep") => {
     setBusy(`prune:${scope}`);
     setConfirmDeepPrune(false);
@@ -200,7 +217,7 @@ export const DockerView: React.FC = () => {
             </div>
             <div className="text-[11px] text-[var(--mac-text-secondary)] tabular-nums">
               {!overview && loading ? t("正在检测容器引擎...") : overview?.running
-                ? `${t("运行中容器")} ${runningCount} / ${overview.containers.length} · ${t("镜像")} ${overview.images.length} · ${t("数据卷")} ${overview.volumes.length}`
+                ? `${t("运行中容器")} ${runningCount} / ${overview.containers.length} · ${t("镜像")} ${images.length} · ${t("数据卷")} ${overview.volumes.length}`
                 : t("容器引擎当前未启动")}
             </div>
           </div>
@@ -336,7 +353,7 @@ export const DockerView: React.FC = () => {
                 subTab === "images" ? "mac-segment-btn-active" : ""
               }`}
             >
-              <Layers className="w-3.5 h-3.5" /> {t("镜像")} ({overview.images.length})
+              <Layers className="w-3.5 h-3.5" /> {t("镜像")} ({images.length})
             </button>
             <button
               onClick={() => setSubTab("volumes")}
@@ -505,46 +522,75 @@ export const DockerView: React.FC = () => {
               </form>
 
               <div className="mac-card divide-y divide-[var(--mac-divider)] overflow-hidden">
-                {overview.images.length === 0 ? (
+                {images.length === 0 ? (
                   <div className="p-8 text-center text-xs text-[var(--mac-text-tertiary)]">{t("暂无本地镜像")}</div>
                 ) : (
-                  overview.images.map((img, i) => (
-                    <div key={`${img.id}-${img.tag}-${i}`} className="flex items-center justify-between px-4 py-2.5 text-xs hover:bg-[var(--mac-hover)]">
-                      <div>
-                        <span className="font-semibold text-[var(--mac-text)]">{img.repository}</span>
-                        <span
-                          className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-medium"
-                          style={{ background: "var(--mac-accent-soft)", color: "var(--mac-accent)" }}
-                        >
-                          {img.tag}
-                        </span>
-                        <span className="ml-2 text-[var(--mac-text-tertiary)] font-mono text-[10px]">
-                          {img.id.slice(0, 12)}
-                        </span>
+                  images.map((img) => {
+                    const { id, repository, references } = img;
+                    const multiple = references.length > 1;
+                    const singleRepo = references.every((ref) => ref.startsWith(`${repository}:`));
+                    const choosing = multiple && choosingTag === id;
+                    return (
+                      <div key={id} className="px-4 py-2.5 text-xs hover:bg-[var(--mac-hover)]">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            {singleRepo && (
+                              <span className="font-semibold break-all">
+                                {repository && repository !== "<none>" ? repository : t("无标签镜像")}
+                              </span>
+                            )}
+                            {references.map((ref) => (
+                              <span
+                                key={ref}
+                                title={ref}
+                                className="break-all px-1.5 py-0.5 rounded text-[10px] font-medium"
+                                style={{ background: "var(--mac-accent-soft)", color: "var(--mac-accent)" }}
+                              >
+                                {singleRepo ? ref.slice(repository.length + 1) : ref}
+                              </span>
+                            ))}
+                            <span className="text-[var(--mac-text-tertiary)] font-mono text-[10px]" title={id}>
+                              {id.replace(/^sha256:/, "").slice(0, 12)}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-4 tabular-nums">
+                            <span className="text-[var(--mac-text-secondary)]">{img.created_since}</span>
+                            <span className="font-medium w-16 text-right">{img.size}</span>
+                            <button
+                              disabled={!!busy || loading}
+                              onClick={() => {
+                                if (multiple) setChoosingTag(choosing ? null : id);
+                                else removeImage(references[0] ?? id);
+                              }}
+                              className="p-1.5 rounded-lg hover:bg-[var(--mac-red-soft)] text-[var(--mac-text-secondary)] hover:text-[var(--mac-red)] cursor-pointer disabled:opacity-50"
+                              title={multiple ? t("移除标签") : t("删除镜像")}
+                              aria-expanded={multiple ? choosing : undefined}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        {choosing && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <span>{t("选择要移除的标签")}</span>
+                            {references.map((ref) => (
+                              <button
+                                key={ref}
+                                disabled={!!busy || loading}
+                                onClick={() => removeImage(ref)}
+                                className="mac-btn-secondary break-all"
+                              >
+                                {ref}
+                              </button>
+                            ))}
+                            <button className="mac-btn-secondary" onClick={() => setChoosingTag(null)}>
+                              {t("取消")}
+                            </button>
+                          </div>
+                        )}
                       </div>
-                      <div className="flex items-center gap-4 tabular-nums">
-                        <span className="text-[var(--mac-text-secondary)]">{img.created_since}</span>
-                        <span className="text-[var(--mac-text)] font-medium w-16 text-right">{img.size}</span>
-                        <button
-                          onClick={async () => {
-                            try {
-                              await invoke("remove_docker_image", {
-                                id: `${img.repository}:${img.tag}` === "<none>:<none>" ? img.id : `${img.repository}:${img.tag}`,
-                                force: false,
-                              });
-                              loadOverview();
-                            } catch (e) {
-                              setToast(`${t("删除镜像失败:")} ${e}`);
-                            }
-                          }}
-                          className="p-1.5 rounded-lg hover:bg-[var(--mac-red-soft)] text-[var(--mac-text-secondary)] hover:text-[var(--mac-red)] cursor-pointer"
-                          title={t("删除镜像")}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>

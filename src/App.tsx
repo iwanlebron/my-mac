@@ -17,6 +17,7 @@ import { HomebrewView } from "./views/HomebrewView";
 import { DockerView } from "./views/DockerView";
 import { AiUsageView } from "./views/AiUsageView";
 import { SettingsView } from "./views/SettingsView";
+import { PopoverView } from "./views/PopoverView";
 
 type TabId = "hardware" | "network" | "homebrew" | "docker" | "ai";
 
@@ -202,9 +203,12 @@ const MainLayout: React.FC = () => {
 };
 
 export default function App() {
-  const isSettings =
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("window") === "settings";
+  const windowType =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("window")
+      : null;
 
-  return isSettings ? <SettingsView /> : <MainLayout />;
+  if (windowType === "settings") return <SettingsView />;
+  if (windowType === "popover") return <PopoverView />;
+  return <MainLayout />;
 }

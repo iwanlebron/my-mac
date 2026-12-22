@@ -245,7 +245,7 @@ pub async fn get_docker_overview() -> DockerOverview {
     let (ps_raw, compose_raw, images_raw, volumes_raw) = tokio::join!(
         run_docker_cmd(docker, &["ps", "-a", "--format", "json"], 6),
         run_docker_cmd(docker, &["compose", "ls", "--all", "--format", "json"], 6),
-        run_docker_cmd(docker, &["images", "--format", "json"], 6),
+        run_docker_cmd(docker, &["images", "--no-trunc", "--format", "json"], 6),
         run_docker_cmd(docker, &["volume", "ls", "--format", "json"], 6),
     );
 

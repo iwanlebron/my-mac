@@ -32,6 +32,7 @@ fn update_language(app: &AppHandle) {
 }
 
 pub fn open_or_focus_settings_window(app: &AppHandle) {
+    tray::hide_popover_window(app);
     if let Some(win) = app.get_webview_window("settings") {
         let _ = win.emit("settings://refresh", ());
         let _ = win.show();
@@ -153,6 +154,12 @@ pub fn run() {
             metrics::get_disk_history,
             metrics::get_tray_config,
             metrics::set_tray_config,
+            tray::get_tray_dev_status,
+            tray::refresh_tray_dev_status_cmd,
+            tray::tray_toggle_brew_service,
+            tray::tray_toggle_docker_engine,
+            tray::resize_popover,
+            tray::hide_popover,
             speedtest::start_speed_test,
             speedtest::cancel_speed_test,
             speedtest::get_speed_test_history,
@@ -207,11 +214,10 @@ pub fn run() {
             }
 
             let tray_state = tray::setup_tray(app.handle())?;
-            app.manage(Arc::clone(&tray_state));
+            app.manage(tray_state);
 
             let handle = app.handle().clone();
             let state = Arc::clone(&metrics_for_loop);
-            let tray_for_loop = Arc::clone(&tray_state);
             // Process scans, IOKit and system_profiler are blocking. Keep them off the
             // async workers that service UI commands and subprocess output.
             std::thread::Builder::new()
@@ -226,7 +232,6 @@ pub fn run() {
                         state.push_snapshot(snap.clone());
                         let _ = handle.emit("metrics://tick", &snap);
 
-                        let tray_state = Arc::clone(&tray_for_loop);
                         let app = handle.clone();
                         // Read the latest display setting when the main thread applies the update.
                         let update = handle.run_on_main_thread(move || {
@@ -239,7 +244,6 @@ pub fn run() {
                                     .unwrap_or_default();
                                 let _ = t.set_title(Some(&format_tray_title(&snap, &cfg)));
                             }
-                            tray::update_tray_hardware(&tray_state, &snap);
                         });
                         if update.is_err() {
                             break;
@@ -264,9 +268,15 @@ pub fn run() {
                 open_or_focus_settings_window(app);
             }
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "settings" {
+        .on_window_event(|window, event| match event {
+            WindowEvent::Focused(false) if window.label() == tray::POPOVER_LABEL => {
+                tray::hide_popover_window(window.app_handle());
+            }
+            WindowEvent::CloseRequested { api, .. } => {
+                if window.label() == tray::POPOVER_LABEL {
+                    api.prevent_close();
+                    tray::hide_popover_window(window.app_handle());
+                } else if window.label() == "settings" {
                     api.prevent_close();
                     let _ = window.hide();
                 } else if window.label() == "main" {
@@ -283,6 +293,7 @@ pub fn run() {
                     }
                 }
             }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building MyMacPulse");

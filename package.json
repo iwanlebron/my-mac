@@ -2,11 +2,12 @@
   "name": "my-mac-pulse",
   "private": true,
   "license": "MIT",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:universal": "APPLE_SIGNING_IDENTITY=${APPLE_SIGNING_IDENTITY:--} tauri build --target universal-apple-darwin --bundles dmg --ci",
     "preview": "vite preview",
     "tauri": "tauri"
   },
