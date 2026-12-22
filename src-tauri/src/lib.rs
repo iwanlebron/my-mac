@@ -10,6 +10,7 @@ mod processes;
 mod speedtest;
 mod tray;
 mod tray_icon;
+mod updater;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,43 +23,57 @@ use docker::DockerState;
 use i18n::tr;
 use metrics::{HardwareSampler, MetricsState};
 use speedtest::SpeedTestState;
+use updater::UpdaterState;
+
+struct AppMenuItems {
+    settings: MenuItem<tauri::Wry>,
+    check_updates: MenuItem<tauri::Wry>,
+}
 
 fn update_language(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("settings") {
         let _ = win.set_title(tr("MyMacPulse 设置", "MyMacPulse Settings"));
     }
-    if let Some(item) = app.try_state::<MenuItem<tauri::Wry>>() {
-        let _ = item.set_text(tr("设置…", "Settings…"));
+    if let Some(items) = app.try_state::<AppMenuItems>() {
+        let _ = items.settings.set_text(tr("设置…", "Settings…"));
+        let _ = items
+            .check_updates
+            .set_text(tr("检查更新…", "Check for Updates…"));
     }
     let _ = app.emit("app://language", i18n::get_locale());
     tray::update_language(app);
 }
 
-pub fn open_or_focus_settings_window(app: &AppHandle) {
+fn open_settings_window_inner(app: &AppHandle, auto_check_updates: bool) {
     tray::hide_popover_window(app);
     if let Some(win) = app.get_webview_window("settings") {
         let _ = win.emit("settings://refresh", ());
+        if auto_check_updates {
+            let _ = win.emit("settings://check-updates", ());
+        }
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
         return;
     }
 
-    if WebviewWindowBuilder::new(
-        app,
-        "settings",
-        WebviewUrl::App("index.html?window=settings".into()),
-    )
-    .title(tr("MyMacPulse 设置", "MyMacPulse Settings"))
-    .inner_size(500.0, 372.0)
-    .resizable(false)
-    .minimizable(false)
-    .maximizable(false)
-    .visible(false)
-    .background_color(tauri::window::Color(30, 30, 30, 255))
-    .center()
-    .build()
-    .is_ok()
+    let url = if auto_check_updates {
+        "index.html?window=settings&checkUpdates=1"
+    } else {
+        "index.html?window=settings"
+    };
+
+    if WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(url.into()))
+        .title(tr("MyMacPulse 设置", "MyMacPulse Settings"))
+        .inner_size(500.0, 496.0)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .visible(false)
+        .background_color(tauri::window::Color(30, 30, 30, 255))
+        .center()
+        .build()
+        .is_ok()
     {
         // Fallback reveal in case frontend signal is delayed
         let handle = app.clone();
@@ -72,6 +87,14 @@ pub fn open_or_focus_settings_window(app: &AppHandle) {
             }
         });
     }
+}
+
+pub fn open_or_focus_settings_window(app: &AppHandle) {
+    open_settings_window_inner(app, false);
+}
+
+pub fn open_or_focus_settings_for_updates(app: &AppHandle) {
+    open_settings_window_inner(app, true);
 }
 
 #[tauri::command]
@@ -195,6 +218,11 @@ pub fn run() {
             ai_usage::get_ai_quotas,
             ai_usage::get_ai_token_analytics,
             ai_usage::link_codex_cli_to_path,
+            updater::get_app_version,
+            updater::check_for_updates,
+            updater::install_update,
+            updater::cancel_update,
+            updater::open_downloaded_dmg,
         ])
         .setup(move |app| {
             autostart::sync_bundle_path_if_enabled();
@@ -205,13 +233,14 @@ pub fn run() {
                 }
             }
             app.manage(AiUsageState::new(app.path().app_cache_dir().ok()));
+            app.manage(UpdaterState::new(app.path().app_cache_dir().ok()));
             app.manage(SpeedTestState::new(app.path().app_data_dir().ok()));
             app.manage(disk_bench::DiskBenchState::new());
-            // Attach native macOS Application Menu with "设置… (⌘,)"
+            // Attach native macOS Application Menu with "设置… (⌘,)" and "检查更新…"
             if let Ok(menu) = Menu::default(app.handle()) {
                 if let Ok(items) = menu.items() {
                     if let Some(MenuItemKind::Submenu(app_sub)) = items.first() {
-                        if let (Ok(settings_item), Ok(sep)) = (
+                        if let (Ok(settings_item), Ok(check_updates_item), Ok(sep)) = (
                             MenuItem::with_id(
                                 app,
                                 "app_open_settings",
@@ -219,10 +248,21 @@ pub fn run() {
                                 true,
                                 Some("CmdOrCtrl+,"),
                             ),
+                            MenuItem::with_id(
+                                app,
+                                "app_check_updates",
+                                tr("检查更新…", "Check for Updates…"),
+                                true,
+                                None::<&str>,
+                            ),
                             PredefinedMenuItem::separator(app),
                         ) {
-                            let _ = app_sub.insert_items(&[&settings_item, &sep], 2);
-                            app.manage(settings_item);
+                            let _ =
+                                app_sub.insert_items(&[&settings_item, &check_updates_item, &sep], 2);
+                            app.manage(AppMenuItems {
+                                settings: settings_item,
+                                check_updates: check_updates_item,
+                            });
                         }
                     }
                 }
@@ -300,10 +340,10 @@ pub fn run() {
 
             Ok(())
         })
-        .on_menu_event(|app, event| {
-            if event.id().as_ref() == "app_open_settings" {
-                open_or_focus_settings_window(app);
-            }
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "app_open_settings" => open_or_focus_settings_window(app),
+            "app_check_updates" => open_or_focus_settings_for_updates(app),
+            _ => {}
         })
         .on_window_event(|window, event| match event {
             WindowEvent::Focused(false) if window.label() == tray::POPOVER_LABEL => {

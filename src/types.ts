@@ -143,6 +143,35 @@ export interface TrayDisplayConfig {
   close_to_tray: boolean;
 }
 
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  tag_name: string;
+  release_name: string;
+  release_notes: string;
+  release_url: string;
+  published_at: string | null;
+  asset_name: string | null;
+  asset_url: string | null;
+  asset_size: number | null;
+  sha256: string | null;
+  sha256sums_url: string | null;
+  can_install_in_place: boolean;
+  install_target_path: string | null;
+  fallback_reason: string | null;
+}
+
+export type UpdateProgress =
+  | { phase: "downloading"; downloaded_bytes: number; total_bytes: number | null }
+  | { phase: "verifying" }
+  | { phase: "mounting" }
+  | { phase: "installing" }
+  | { phase: "restarting" }
+  | { phase: "opened_dmg"; dmg_path: string; message: string }
+  | { phase: "cancelled" }
+  | { phase: "error"; error: string };
+
 export type SpeedTestProgress =
   | { phase: "running"; download_mbps: number | null; upload_mbps: number | null }
   | { phase: "done"; result: SpeedTestResult }

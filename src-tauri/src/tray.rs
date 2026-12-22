@@ -199,14 +199,19 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
     let open_main = MenuItem::with_id(app, "open_main", "", true, None::<&str>)?;
     let open_settings =
         MenuItem::with_id(app, "tray_open_settings", "", true, Some("CmdOrCtrl+,"))?;
+    let check_updates = MenuItem::with_id(app, "tray_check_updates", "", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit_app", "", true, Some("CmdOrCtrl+Q"))?;
 
-    let menu = Menu::with_items(app, &[&open_main, &open_settings, &sep, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[&open_main, &open_settings, &check_updates, &sep, &quit_item],
+    )?;
 
     let localize = move || {
         let _ = open_main.set_text(tr("打开主控制台", "Open Dashboard"));
         let _ = open_settings.set_text(tr("设置…", "Settings…"));
+        let _ = check_updates.set_text(tr("检查更新…", "Check for Updates…"));
         let _ = quit_item.set_text(tr("退出 MyMacPulse", "Quit MyMacPulse"));
     };
 
@@ -233,6 +238,10 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
             "tray_open_settings" => {
                 hide_popover_window(app);
                 crate::open_or_focus_settings_window(app);
+            }
+            "tray_check_updates" => {
+                hide_popover_window(app);
+                crate::open_or_focus_settings_for_updates(app);
             }
             "quit_app" => app.exit(0),
             _ => {}

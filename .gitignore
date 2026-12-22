@@ -5,3 +5,10 @@ src-tauri/gen/schemas/
 .DS_Store
 *.log
 .workbuddy/
+.env.local
+.env.release
+signing.env
+*.p8
+*.p12
+*.cer
+*.certSigningRequest
