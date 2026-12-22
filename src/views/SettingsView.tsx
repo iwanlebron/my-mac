@@ -13,12 +13,18 @@ export const SettingsView: React.FC = () => {
     mode: "icon_only",
     close_to_tray: true,
   });
+  const [autostart, setAutostart] = useState(false);
+  const [autostartBusy, setAutostartBusy] = useState(false);
 
   useEffect(() => {
     const syncConfig = async () => {
       try {
-        const cfg = await invoke<TrayDisplayConfig>("get_tray_config");
+        const [cfg, auto] = await Promise.all([
+          invoke<TrayDisplayConfig>("get_tray_config"),
+          invoke<boolean>("get_autostart_enabled"),
+        ]);
         setConfig(cfg);
+        setAutostart(auto);
       } catch {
         // ignore
       }
@@ -59,6 +65,23 @@ export const SettingsView: React.FC = () => {
     } catch {
       setConfig(config);
       setSaveFailed(true);
+    }
+  };
+
+  const toggleAutostart = async () => {
+    if (autostartBusy) return;
+    const next = !autostart;
+    setAutostart(next);
+    setAutostartBusy(true);
+    setSaveFailed(false);
+    try {
+      const actual = await invoke<boolean>("set_autostart_enabled", { enabled: next });
+      setAutostart(actual);
+    } catch {
+      setAutostart(!next);
+      setSaveFailed(true);
+    } finally {
+      setAutostartBusy(false);
     }
   };
 
@@ -124,6 +147,31 @@ export const SettingsView: React.FC = () => {
               </select>
               <ChevronDown className="w-3.5 h-3.5 text-[var(--mac-text-secondary)] pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium text-[var(--mac-text)]">{t("开机自动启动")}</div>
+              <div className="text-[11px] text-[var(--mac-text-secondary)] mt-0.5">
+                {t("登录 macOS 时静默常驻顶部菜单栏")}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autostart}
+              disabled={autostartBusy}
+              onClick={toggleAutostart}
+              className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-150 cursor-pointer disabled:opacity-50 ${
+                autostart ? "bg-[var(--mac-accent)]" : "bg-[var(--mac-track)]"
+              }`}
+            >
+              <span
+                className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                  autostart ? "translate-x-[18px]" : "translate-x-[2px]"
+                }`}
+              />
+            </button>
           </div>
         </div>
       </div>

@@ -24,7 +24,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "sync", "time", "io-util", "fs"] }
 tokio-util = "0.7"
-sysinfo = "0.33"
+sysinfo = { version = "0.33", default-features = false, features = ["system", "network"] }
 tempfile = "3"
 libc = "0.2"
 core-foundation = "0.10"

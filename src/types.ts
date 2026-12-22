@@ -5,6 +5,38 @@ export interface ProcessBrief {
   memory_bytes: number;
 }
 
+export interface ProcessItem {
+  pid: number;
+  parent_pid: number | null;
+  name: string;
+  exe_path: string;
+  cmd: string;
+  status: string;
+  cpu_usage: number;
+  memory_bytes: number;
+  disk_read_bps: number;
+  disk_write_bps: number;
+  total_disk_read_bytes: number;
+  total_disk_write_bytes: number;
+  net_rx_bps: number;
+  net_tx_bps: number;
+  total_net_rx_bytes: number;
+  total_net_tx_bytes: number;
+  run_time_secs: number;
+  is_system: boolean;
+  is_protected: boolean;
+}
+
+export interface ProcessesSnapshot {
+  timestamp_ms: number;
+  total_count: number;
+  user_count: number;
+  system_count: number;
+  total_memory_bytes: number;
+  cpu_core_count: number;
+  processes: ProcessItem[];
+}
+
 export interface CpuMetrics {
   brand: string;
   total_usage: number;

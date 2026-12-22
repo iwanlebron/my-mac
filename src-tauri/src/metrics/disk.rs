@@ -195,6 +195,8 @@ pub struct DiskCollector {
     last_read: u64,
     last_write: u64,
     last_ts: Instant,
+    tick_count: u64,
+    cached_volumes: Vec<DiskVolume>,
 }
 
 impl DiskCollector {
@@ -204,45 +206,53 @@ impl DiskCollector {
             last_read: r,
             last_write: w,
             last_ts: Instant::now(),
+            tick_count: 0,
+            cached_volumes: Vec::new(),
         }
     }
 
     pub fn collect(&mut self) -> DiskMetrics {
-        let mut volumes = Vec::new();
-        let root_container = apfs_container_id("/");
-        if let Some(root) = stat_volume("/", "Macintosh HD", true) {
-            volumes.push(root);
-        }
+        if self.tick_count % 5 == 0 || self.cached_volumes.is_empty() {
+            let mut volumes = Vec::new();
+            let root_container = apfs_container_id("/");
+            if let Some(root) = stat_volume("/", "Macintosh HD", true) {
+                volumes.push(root);
+            }
 
-        if let Ok(entries) = std::fs::read_dir("/Volumes") {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if let Ok(meta) = std::fs::symlink_metadata(&path) {
-                    if meta.file_type().is_symlink() {
-                        if let Ok(target) = std::fs::read_link(&path) {
-                            if target == Path::new("/") {
-                                continue;
+            if let Ok(entries) = std::fs::read_dir("/Volumes") {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if let Ok(meta) = std::fs::symlink_metadata(&path) {
+                        if meta.file_type().is_symlink() {
+                            if let Ok(target) = std::fs::read_link(&path) {
+                                if target == Path::new("/") {
+                                    continue;
+                                }
                             }
                         }
                     }
-                }
-                if path.is_dir() {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if is_internal_system_volume_name(&name) {
-                        continue;
-                    }
-                    let mount = path.to_string_lossy().into_owned();
-                    if let (Some(ref root_c), Some(vol_c)) = (&root_container, apfs_container_id(&mount)) {
-                        if root_c == &vol_c {
+                    if path.is_dir() {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        if is_internal_system_volume_name(&name) {
                             continue;
                         }
-                    }
-                    if let Some(vol) = stat_volume(&mount, &name, false) {
-                        volumes.push(vol);
+                        let mount = path.to_string_lossy().into_owned();
+                        if let (Some(ref root_c), Some(vol_c)) =
+                            (&root_container, apfs_container_id(&mount))
+                        {
+                            if root_c == &vol_c {
+                                continue;
+                            }
+                        }
+                        if let Some(vol) = stat_volume(&mount, &name, false) {
+                            volumes.push(vol);
+                        }
                     }
                 }
             }
+            self.cached_volumes = volumes;
         }
+        self.tick_count += 1;
 
         let (cur_read, cur_write) = read_io_totals();
         let now = Instant::now();
@@ -259,7 +269,7 @@ impl DiskCollector {
         self.last_ts = now;
 
         DiskMetrics {
-            volumes,
+            volumes: self.cached_volumes.clone(),
             read_bytes_per_sec: read_bps,
             write_bytes_per_sec: write_bps,
             total_read_bytes: cur_read,

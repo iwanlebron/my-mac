@@ -108,7 +108,7 @@ impl CpuCollector {
         }
     }
 
-    pub fn collect(&mut self) -> CpuMetrics {
+    pub fn collect(&mut self, include_top_processes: bool) -> CpuMetrics {
         self.sys.refresh_cpu_usage();
         let per_core_usage: Vec<f32> = self
             .sys
@@ -129,7 +129,7 @@ impl CpuCollector {
             (total_usage, total_usage)
         };
 
-        if self.tick_count % 2 == 0 {
+        if include_top_processes && (self.tick_count % 3 == 0 || self.cached_processes.is_empty()) {
             self.sys.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,

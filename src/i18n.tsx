@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { english } from "./en";
@@ -38,10 +38,16 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
 export function useI18n() {
   const locale = useContext(LocaleContext);
-  const t = (message: Message) => locale === "en" ? english[message] : message;
-  const count = (value: number | string, unit: "个会话" | "个线程" | "条本地会话" | "项" | "行") => {
-    const plural = locale === "en" && Number(value) !== 1 ? "s" : "";
-    return `${value} ${t(unit)}${plural}`;
-  };
+  const t = useCallback(
+    (message: Message) => (locale === "en" ? english[message] : message),
+    [locale]
+  );
+  const count = useCallback(
+    (value: number | string, unit: "个会话" | "个线程" | "条本地会话" | "项" | "行") => {
+      const plural = locale === "en" && Number(value) !== 1 ? "s" : "";
+      return `${value} ${t(unit)}${plural}`;
+    },
+    [locale, t]
+  );
   return { locale, t, count };
 }

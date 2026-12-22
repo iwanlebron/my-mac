@@ -88,8 +88,49 @@ export const PopoverView: React.FC = () => {
     };
   }, [brewExpanded, devStatus.services?.length, snap !== null]);
 
-  // Subscribe to live hardware metrics & cached dev status
+  const [visible, setVisible] = useState(true);
+
+  // Track popover visibility so hidden WebView does zero work in the background
   useEffect(() => {
+    const unlistenShown = listen("popover://shown", () => {
+      setVisible(true);
+      invoke<SystemSnapshot[]>("get_metrics_history")
+        .then((samples) => {
+          if (samples.length > 0) setSnap(samples[samples.length - 1]);
+        })
+        .catch(() => {});
+      invoke<TrayDevStatus>("get_tray_dev_status")
+        .then((status) => setDevStatus(status))
+        .catch(() => {});
+    });
+    const unlistenHidden = listen("popover://hidden", () => {
+      setVisible(false);
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        invoke("hide_popover").catch(() => {});
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        invoke("open_settings_window").catch(() => {});
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "q") {
+        e.preventDefault();
+        invoke("quit_app").catch(() => {});
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      unlistenShown.then((off) => off()).catch(() => {});
+      unlistenHidden.then((off) => off()).catch(() => {});
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
+  // Subscribe to live hardware metrics & cached dev status only while visible
+  useEffect(() => {
+    if (!visible) return;
     let active = true;
 
     invoke<SystemSnapshot[]>("get_metrics_history")
@@ -114,37 +155,12 @@ export const PopoverView: React.FC = () => {
       if (active) setDevStatus(payload);
     });
 
-    const unlistenShown = listen("popover://shown", () => {
-      if (!active) return;
-      invoke<TrayDevStatus>("get_tray_dev_status")
-        .then((status) => {
-          if (active) setDevStatus(status);
-        })
-        .catch(() => {});
-    });
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        invoke("hide_popover").catch(() => {});
-      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
-        e.preventDefault();
-        invoke("open_settings_window").catch(() => {});
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "q") {
-        e.preventDefault();
-        invoke("quit_app").catch(() => {});
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-
     return () => {
       active = false;
       unlistenTick.then((off) => off()).catch(() => {});
       unlistenDev.then((off) => off()).catch(() => {});
-      unlistenShown.then((off) => off()).catch(() => {});
-      window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [visible]);
 
   const openMain = useCallback((tab?: string) => {
     invoke("open_main_window", { tab: tab ?? null }).catch(() => {});

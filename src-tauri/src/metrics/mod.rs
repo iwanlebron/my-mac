@@ -172,6 +172,7 @@ pub struct HardwareSampler {
     disk: DiskCollector,
     network: NetworkCollector,
     thermal_power: ThermalPowerCollector,
+    last_snapshot: Option<SystemSnapshot>,
 }
 
 impl HardwareSampler {
@@ -181,24 +182,55 @@ impl HardwareSampler {
             disk: DiskCollector::new(),
             network: NetworkCollector::new(),
             thermal_power: ThermalPowerCollector::new(),
+            last_snapshot: None,
         }
     }
 
+    #[cfg(test)]
     pub fn sample(&mut self) -> SystemSnapshot {
+        self.sample_adaptive(true, true, "icon_only")
+    }
+
+    /// Adaptive sampler: collects full telemetry when any UI window is visible,
+    /// and only the single metric required by the menu bar when running in the background.
+    pub fn sample_adaptive(
+        &mut self,
+        ui_visible: bool,
+        include_top_processes: bool,
+        tray_mode: &str,
+    ) -> SystemSnapshot {
         let timestamp_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
 
-        SystemSnapshot {
-            timestamp_ms,
-            cpu: self.cpu.collect(),
-            memory: collect_memory(),
-            gpu: collect_gpu(),
-            disk: self.disk.collect(),
-            network: self.network.collect(),
-            thermal_power: self.thermal_power.collect(),
+        if ui_visible || self.last_snapshot.is_none() {
+            let snap = SystemSnapshot {
+                timestamp_ms,
+                cpu: self.cpu.collect(include_top_processes),
+                memory: collect_memory(),
+                gpu: collect_gpu(),
+                disk: self.disk.collect(),
+                network: self.network.collect(),
+                thermal_power: self.thermal_power.collect(),
+            };
+            self.last_snapshot = Some(snap.clone());
+            return snap;
         }
+
+        // Background menu-bar-only mode: refresh only what the active tray mode displays.
+        let mut snap = self.last_snapshot.clone().unwrap();
+        snap.timestamp_ms = timestamp_ms;
+        match tray_mode {
+            "net" => snap.network = self.network.collect(),
+            "cpu" => snap.cpu = self.cpu.collect(false),
+            "mem" => snap.memory = collect_memory(),
+            "gpu" => snap.gpu = collect_gpu(),
+            "temp" => snap.thermal_power = self.thermal_power.collect(),
+            _ => {}
+        }
+        self.last_snapshot = Some(snap.clone());
+        snap
     }
 }
 

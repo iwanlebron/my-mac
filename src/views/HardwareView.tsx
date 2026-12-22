@@ -2,7 +2,7 @@ import { useI18n } from "../i18n";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Activity, BatteryCharging, Cpu, Fan, Gauge, HardDrive, MemoryStick, Monitor, Thermometer, Zap } from "lucide-react";
+import { Activity, BatteryCharging, ChevronRight, Cpu, Fan, Gauge, HardDrive, MemoryStick, Monitor, Thermometer, Zap } from "lucide-react";
 import { SystemSnapshot } from "../types";
 import { AreaSparkline } from "../components/AreaSparkline";
 import { formatBytes, formatSpeed, formatUptime } from "../utils/format";
@@ -20,9 +20,10 @@ type DiskBenchProgress =
 
 interface HardwareViewProps {
   history: SystemSnapshot[];
+  onOpenProcesses?: () => void;
 }
 
-export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
+export const HardwareView: React.FC<HardwareViewProps> = ({ history, onOpenProcesses }) => {
   const { t, locale } = useI18n();
   const latest = history[history.length - 1];
   const [diskHistory, setDiskHistory] = useState<DiskHistoryEntry[]>([]);
@@ -661,9 +662,20 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
 
       {/* Top Processes */}
       <div className="mac-card p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <Activity className="w-4 h-4" style={{ color: "var(--mac-accent)" }} />
-          <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("活跃高负载进程 (Top 6)")}</h3>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <Activity className="w-4 h-4" style={{ color: "var(--mac-accent)" }} />
+            <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("活跃高负载进程 (Top 6)")}</h3>
+          </div>
+          {onOpenProcesses && (
+            <button
+              onClick={onOpenProcesses}
+              className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--mac-accent)] hover:underline cursor-pointer"
+            >
+              <span>{t("查看全部进程")}</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
         <div className="grid grid-cols-2 gap-2">
           {latest.cpu.top_processes.map((proc) => (

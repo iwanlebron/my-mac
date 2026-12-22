@@ -7,11 +7,13 @@ import {
   Bot,
   Box,
   Gauge,
+  ListTree,
   Package,
   Settings,
 } from "lucide-react";
 import { SystemSnapshot } from "./types";
 import { HardwareView } from "./views/HardwareView";
+import { ProcessesView } from "./views/ProcessesView";
 import { NetworkView } from "./views/NetworkView";
 import { HomebrewView } from "./views/HomebrewView";
 import { DockerView } from "./views/DockerView";
@@ -19,10 +21,16 @@ import { AiUsageView } from "./views/AiUsageView";
 import { SettingsView } from "./views/SettingsView";
 import { PopoverView } from "./views/PopoverView";
 
-type TabId = "hardware" | "network" | "homebrew" | "docker" | "ai";
+type TabId = "hardware" | "processes" | "network" | "homebrew" | "docker" | "ai";
 
 // Only monitoring tabs subscribe to live samples. Rust retains the last 60 while away.
-function MonitorView({ tab }: { tab: "hardware" | "network" }) {
+function MonitorView({
+  tab,
+  onNavigate,
+}: {
+  tab: "hardware" | "network";
+  onNavigate: (tab: TabId) => void;
+}) {
   const [history, setHistory] = useState<SystemSnapshot[]>([]);
 
   useEffect(() => {
@@ -47,7 +55,11 @@ function MonitorView({ tab }: { tab: "hardware" | "network" }) {
     };
   }, []);
 
-  return tab === "hardware" ? <HardwareView history={history} /> : <NetworkView history={history} />;
+  return tab === "hardware" ? (
+    <HardwareView history={history} onOpenProcesses={() => onNavigate("processes")} />
+  ) : (
+    <NetworkView history={history} />
+  );
 }
 
 const MainLayout: React.FC = () => {
@@ -60,7 +72,7 @@ const MainLayout: React.FC = () => {
 
     const unlisten = listen<string>("app://navigate", (ev) => {
       const target = ev.payload as TabId;
-      if (["hardware", "network", "homebrew", "docker", "ai"].includes(target)) {
+      if (["hardware", "processes", "network", "homebrew", "docker", "ai"].includes(target)) {
         setActiveTab(target);
       }
     });
@@ -82,6 +94,12 @@ const MainLayout: React.FC = () => {
           label: t("硬件概览"),
           icon: <Activity className="w-4 h-4" />,
           iconColor: "text-[var(--mac-green-bar)]",
+        },
+        {
+          id: "processes",
+          label: t("进程监控"),
+          icon: <ListTree className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-red-bar)]",
         },
         {
           id: "network",
@@ -192,7 +210,10 @@ const MainLayout: React.FC = () => {
         </header>
 
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          {(activeTab === "hardware" || activeTab === "network") && <MonitorView tab={activeTab} />}
+          {(activeTab === "hardware" || activeTab === "network") && (
+            <MonitorView tab={activeTab} onNavigate={setActiveTab} />
+          )}
+          {activeTab === "processes" && <ProcessesView />}
           {activeTab === "homebrew" && <HomebrewView />}
           {activeTab === "docker" && <DockerView />}
           {activeTab === "ai" && <AiUsageView />}

@@ -28,7 +28,8 @@
           "state": "followsWindowActiveState"
         },
         "resizable": true,
-        "center": true
+        "center": true,
+        "visible": false
       }
     ],
     "security": {

@@ -326,6 +326,10 @@ fn format_menu_speed(bps: f64) -> String {
     }
 }
 
+pub fn net_speed_key(tx_bps: f64, rx_bps: f64) -> (String, String) {
+    (format_menu_speed(tx_bps), format_menu_speed(rx_bps))
+}
+
 /// Clean minimalist Retina (@2x) template image for Network mode:
 /// Compact right-aligned two-line stacked upload (top) and download (bottom) speeds.
 pub fn render_net_icon(tx_bps: f64, rx_bps: f64) -> Option<Image<'static>> {

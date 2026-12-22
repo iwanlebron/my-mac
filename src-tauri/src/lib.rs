@@ -1,10 +1,12 @@
 mod ai_usage;
+mod autostart;
 mod brew;
 mod disk_bench;
 mod docker;
 mod env_path;
 mod i18n;
 mod metrics;
+mod processes;
 mod speedtest;
 mod tray;
 mod tray_icon;
@@ -48,7 +50,7 @@ pub fn open_or_focus_settings_window(app: &AppHandle) {
         WebviewUrl::App("index.html?window=settings".into()),
     )
     .title(tr("MyMacPulse 设置", "MyMacPulse Settings"))
-    .inner_size(500.0, 310.0)
+    .inner_size(500.0, 372.0)
     .resizable(false)
     .minimizable(false)
     .maximizable(false)
@@ -136,6 +138,7 @@ pub fn run() {
     i18n::apply(metrics_state.tray_config.lock().unwrap().language);
     let brew_state = BrewState::new();
     let docker_state = DockerState::new();
+    let process_state = processes::ProcessMonitorState::new();
 
     let metrics_for_loop = Arc::clone(&metrics_state);
 
@@ -143,6 +146,7 @@ pub fn run() {
         .manage(metrics_state)
         .manage(brew_state)
         .manage(docker_state)
+        .manage(process_state)
         .invoke_handler(tauri::generate_handler![
             open_main_window,
             open_settings_window,
@@ -150,11 +154,15 @@ pub fn run() {
             open_external_url,
             quit_app,
             set_window_theme,
+            autostart::get_autostart_enabled,
+            autostart::set_autostart_enabled,
             i18n::get_locale,
             metrics::get_metrics_history,
             metrics::get_disk_history,
             metrics::get_tray_config,
             metrics::set_tray_config,
+            processes::get_processes_snapshot,
+            processes::terminate_process,
             tray::get_tray_dev_status,
             tray::refresh_tray_dev_status_cmd,
             tray::tray_toggle_brew_service,
@@ -189,6 +197,13 @@ pub fn run() {
             ai_usage::link_codex_cli_to_path,
         ])
         .setup(move |app| {
+            autostart::sync_bundle_path_if_enabled();
+            if !autostart::launched_via_autostart() {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
             app.manage(AiUsageState::new(app.path().app_cache_dir().ok()));
             app.manage(SpeedTestState::new(app.path().app_data_dir().ok()));
             app.manage(disk_bench::DiskBenchState::new());
@@ -229,20 +244,43 @@ pub fn run() {
                     // CPU sampling starts during construction, before the battery probe.
                     std::thread::sleep(Duration::from_millis(250).saturating_sub(start.elapsed()));
                     loop {
-                        let snap = sampler.sample();
+                        let main_visible = handle
+                            .get_webview_window("main")
+                            .and_then(|w| w.is_visible().ok())
+                            .unwrap_or(false);
+                        let popover_visible = handle
+                            .get_webview_window(tray::POPOVER_LABEL)
+                            .and_then(|w| w.is_visible().ok())
+                            .unwrap_or(false);
+                        let ui_visible = main_visible || popover_visible;
+
+                        let cfg = state
+                            .tray_config
+                            .lock()
+                            .map(|c| c.clone())
+                            .unwrap_or_default();
+
+                        // If no window is visible and tray is icon-only, skip sampling completely.
+                        if !ui_visible && cfg.mode == "icon_only" {
+                            std::thread::sleep(Duration::from_secs(1));
+                            continue;
+                        }
+
+                        let snap = sampler.sample_adaptive(ui_visible, main_visible, &cfg.mode);
                         state.push_snapshot(snap.clone());
-                        let _ = handle.emit("metrics://tick", &snap);
+                        if ui_visible {
+                            let _ = handle.emit("metrics://tick", &snap);
+                        }
 
                         let app = handle.clone();
-                        // Read the latest display setting when the main thread applies the update.
                         let update = handle.run_on_main_thread(move || {
                             let metrics = app.state::<Arc<MetricsState>>();
-                            let cfg = metrics
+                            let latest_cfg = metrics
                                 .tray_config
                                 .lock()
                                 .map(|c| c.clone())
                                 .unwrap_or_default();
-                            tray::update_tray_display(&app, &snap, &cfg);
+                            tray::update_tray_display(&app, &snap, &latest_cfg);
                         });
                         if update.is_err() {
                             break;

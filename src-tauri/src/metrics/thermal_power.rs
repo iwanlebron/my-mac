@@ -253,37 +253,100 @@ fn read_smc_f32(conn: IoConnectT, key_str: &str) -> Option<f32> {
     }
 }
 
-fn read_hid_temperatures() -> (f32, f32, Option<f32>) {
-    let mut die_sum = 0.0f64;
-    let mut die_cnt = 0usize;
-    let mut die_max = 0.0f64;
-    let mut all_sum = 0.0f64;
-    let mut all_cnt = 0usize;
-    let mut batt_temp: Option<f32> = None;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HidSensorKind {
+    Die,
+    Battery,
+    Other,
+}
 
-    unsafe {
-        let client = IOHIDEventSystemClientCreate(kCFAllocatorDefault);
-        if client.is_null() {
-            return (0.0, 0.0, None);
+struct CachedHidThermal {
+    client: *const c_void,
+    sensors: Vec<(*const c_void, HidSensorKind)>,
+}
+
+// Accessed exclusively on the single `hardware-sampler` thread.
+unsafe impl Send for CachedHidThermal {}
+
+impl CachedHidThermal {
+    fn new() -> Option<Self> {
+        unsafe {
+            let client = IOHIDEventSystemClientCreate(kCFAllocatorDefault);
+            if client.is_null() {
+                return None;
+            }
+
+            let k_page = CFString::new("PrimaryUsagePage");
+            let k_usage = CFString::new("PrimaryUsage");
+            let v_page = CFNumber::from(0xff00i32);
+            let v_usage = CFNumber::from(5i32);
+            let match_dict = CFDictionary::from_CFType_pairs(&[
+                (k_page.as_CFType(), v_page.as_CFType()),
+                (k_usage.as_CFType(), v_usage.as_CFType()),
+            ]);
+
+            IOHIDEventSystemClientSetMatching(client, match_dict.as_concrete_TypeRef());
+            let services_ref = IOHIDEventSystemClientCopyServices(client);
+            let mut sensors = Vec::new();
+            if !services_ref.is_null() {
+                let services: CFArray<*const c_void> = CFArray::wrap_under_create_rule(services_ref);
+                let prop_key = CFString::new("Product");
+
+                for i in 0..services.len() {
+                    let svc = *services.get(i).unwrap();
+                    let mut prod_name = String::new();
+                    let prop_ref =
+                        IOHIDServiceClientCopyProperty(svc, prop_key.as_concrete_TypeRef());
+                    if !prop_ref.is_null() {
+                        let cf_val = CFType::wrap_under_create_rule(prop_ref);
+                        if let Some(s) = cf_val.downcast::<CFString>() {
+                            prod_name = s.to_string();
+                        }
+                    }
+
+                    let kind = if prod_name.contains("gas gauge battery") {
+                        HidSensorKind::Battery
+                    } else if prod_name.contains("PMU tdie")
+                        || prod_name.contains("pACC")
+                        || prod_name.contains("eACC")
+                    {
+                        HidSensorKind::Die
+                    } else {
+                        HidSensorKind::Other
+                    };
+
+                    core_foundation_sys::base::CFRetain(svc as CFTypeRef);
+                    sensors.push((svc, kind));
+                }
+            }
+
+            // If we have die sensors, drop unrelated sensors so each tick reads ~10 instead of 50+
+            if sensors.iter().any(|(_, k)| *k == HidSensorKind::Die) {
+                let mut kept = Vec::new();
+                for (svc, kind) in sensors {
+                    if kind == HidSensorKind::Other {
+                        CFRelease(svc as CFTypeRef);
+                    } else {
+                        kept.push((svc, kind));
+                    }
+                }
+                sensors = kept;
+            }
+
+            Some(Self { client, sensors })
         }
+    }
 
-        let k_page = CFString::new("PrimaryUsagePage");
-        let k_usage = CFString::new("PrimaryUsage");
-        let v_page = CFNumber::from(0xff00i32);
-        let v_usage = CFNumber::from(5i32);
-        let match_dict = CFDictionary::from_CFType_pairs(&[
-            (k_page.as_CFType(), v_page.as_CFType()),
-            (k_usage.as_CFType(), v_usage.as_CFType()),
-        ]);
+    fn read(&self) -> (f32, f32, Option<f32>) {
+        let mut die_sum = 0.0f64;
+        let mut die_cnt = 0usize;
+        let mut die_max = 0.0f64;
+        let mut all_sum = 0.0f64;
+        let mut all_cnt = 0usize;
+        let mut batt_temp: Option<f32> = None;
 
-        IOHIDEventSystemClientSetMatching(client, match_dict.as_concrete_TypeRef());
-        let services_ref = IOHIDEventSystemClientCopyServices(client);
-        if !services_ref.is_null() {
-            let services: CFArray<*const c_void> = CFArray::wrap_under_create_rule(services_ref);
-            let prop_key = CFString::new("Product");
-
-            for i in 0..services.len() {
-                let svc = *services.get(i).unwrap();
+        unsafe {
+            for &(svc, kind) in &self.sensors {
                 let ev = IOHIDServiceClientCopyEvent(svc, 15, 0, 0);
                 if ev.is_null() {
                     continue;
@@ -295,42 +358,44 @@ fn read_hid_temperatures() -> (f32, f32, Option<f32>) {
                     continue;
                 }
 
-                let mut prod_name = String::new();
-                let prop_ref = IOHIDServiceClientCopyProperty(svc, prop_key.as_concrete_TypeRef());
-                if !prop_ref.is_null() {
-                    let cf_val = CFType::wrap_under_create_rule(prop_ref);
-                    if let Some(s) = cf_val.downcast::<CFString>() {
-                        prod_name = s.to_string();
+                match kind {
+                    HidSensorKind::Battery => batt_temp = Some(temp as f32),
+                    HidSensorKind::Die => {
+                        die_sum += temp;
+                        die_cnt += 1;
+                        if temp > die_max {
+                            die_max = temp;
+                        }
                     }
-                }
-
-                if prod_name.contains("gas gauge battery") {
-                    batt_temp = Some(temp as f32);
-                } else if prod_name.contains("PMU tdie")
-                    || prod_name.contains("pACC")
-                    || prod_name.contains("eACC")
-                {
-                    die_sum += temp;
-                    die_cnt += 1;
-                    if temp > die_max {
-                        die_max = temp;
-                    }
+                    HidSensorKind::Other => {}
                 }
                 all_sum += temp;
                 all_cnt += 1;
             }
         }
 
-        CFRelease(client);
+        if die_cnt > 0 {
+            ((die_sum / die_cnt as f64) as f32, die_max as f32, batt_temp)
+        } else if all_cnt > 0 {
+            let avg = (all_sum / all_cnt as f64) as f32;
+            (avg, avg, batt_temp)
+        } else {
+            (0.0, 0.0, batt_temp)
+        }
     }
+}
 
-    if die_cnt > 0 {
-        ((die_sum / die_cnt as f64) as f32, die_max as f32, batt_temp)
-    } else if all_cnt > 0 {
-        let avg = (all_sum / all_cnt as f64) as f32;
-        (avg, avg, batt_temp)
-    } else {
-        (0.0, 0.0, batt_temp)
+impl Drop for CachedHidThermal {
+    fn drop(&mut self) {
+        unsafe {
+            for (svc, _) in self.sensors.drain(..) {
+                CFRelease(svc as CFTypeRef);
+            }
+            if !self.client.is_null() {
+                CFRelease(self.client as CFTypeRef);
+                self.client = std::ptr::null();
+            }
+        }
     }
 }
 
@@ -473,7 +538,9 @@ fn fetch_sp_battery_health() -> (Option<u32>, String) {
 
 pub struct ThermalPowerCollector {
     smc_conn: IoConnectT,
-    fan_count: usize,
+    fan_limits: Vec<(f32, f32)>,
+    hid_thermal: Option<CachedHidThermal>,
+    last_temps: (f32, f32, Option<f32>),
     tick_count: u64,
     cached_battery: BatterySnapshot,
     cached_sp_health: (Option<u32>, String),
@@ -497,6 +564,13 @@ impl ThermalPowerCollector {
         let fan_count = read_smc_f32(smc_conn, "FNum")
             .map(|v| v.round().clamp(0.0, 4.0) as usize)
             .unwrap_or(0);
+        let mut fan_limits = Vec::with_capacity(fan_count);
+        for i in 0..fan_count {
+            let min_rpm = read_smc_f32(smc_conn, &format!("F{i}Mn")).unwrap_or(0.0).max(0.0);
+            let max_rpm = read_smc_f32(smc_conn, &format!("F{i}Mx")).unwrap_or(6500.0).max(1000.0);
+            fan_limits.push((min_rpm, max_rpm));
+        }
+        let hid_thermal = CachedHidThermal::new();
         let cached_battery = read_smart_battery();
         let cached_sp_health = if cached_battery.has_battery {
             fetch_sp_battery_health()
@@ -506,7 +580,9 @@ impl ThermalPowerCollector {
 
         Self {
             smc_conn,
-            fan_count,
+            fan_limits,
+            hid_thermal,
+            last_temps: (0.0, 0.0, None),
             tick_count: 0,
             cached_battery,
             cached_sp_health,
@@ -514,28 +590,31 @@ impl ThermalPowerCollector {
     }
 
     pub fn collect(&mut self) -> ThermalPowerMetrics {
-        let (soc_avg, soc_max, battery_temp_c) = read_hid_temperatures();
+        if self.tick_count % 2 == 0 {
+            if let Some(ref hid) = self.hid_thermal {
+                self.last_temps = hid.read();
+            }
+        }
+        let (soc_avg, soc_max, battery_temp_c) = self.last_temps;
 
-        let mut fans = Vec::with_capacity(self.fan_count);
-        for i in 0..self.fan_count {
+        let mut fans = Vec::with_capacity(self.fan_limits.len());
+        for (i, &(min_rpm, max_rpm)) in self.fan_limits.iter().enumerate() {
             let rpm = read_smc_f32(self.smc_conn, &format!("F{i}Ac")).unwrap_or(0.0);
-            let min_rpm = read_smc_f32(self.smc_conn, &format!("F{i}Mn")).unwrap_or(0.0);
-            let max_rpm = read_smc_f32(self.smc_conn, &format!("F{i}Mx")).unwrap_or(6500.0);
             fans.push(FanInfo {
                 id: i + 1,
                 rpm: rpm.max(0.0),
-                min_rpm: min_rpm.max(0.0),
-                max_rpm: max_rpm.max(1000.0),
+                min_rpm,
+                max_rpm,
             });
         }
 
         let system_power_watts = read_smc_f32(self.smc_conn, "PSTR").unwrap_or(0.0).max(0.0);
         let adapter_input_watts = read_smc_f32(self.smc_conn, "PDTR").unwrap_or(0.0).max(0.0);
 
-        if self.tick_count > 0 && self.tick_count % 5 == 0 {
+        if self.tick_count > 0 && self.tick_count % 10 == 0 {
             self.cached_battery = read_smart_battery();
         }
-        if self.tick_count > 0 && self.tick_count % 180 == 0 && self.cached_battery.has_battery {
+        if self.tick_count > 0 && self.tick_count % 300 == 0 && self.cached_battery.has_battery {
             self.cached_sp_health = fetch_sp_battery_health();
         }
         self.tick_count += 1;

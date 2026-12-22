@@ -33,6 +33,7 @@ pub struct TrayMenuState {
     quotas: Mutex<Option<AiQuotasResponse>>,
     last_hidden_at: Mutex<Option<Instant>>,
     last_rendered_mode: Mutex<String>,
+    last_net_label: Mutex<Option<(String, String)>>,
 }
 
 impl TrayMenuState {
@@ -75,6 +76,7 @@ fn open_main_tab(app: &AppHandle, tab: Option<&str>) {
 pub fn hide_popover_window(app: &AppHandle) {
     if let Some(popover) = app.get_webview_window(POPOVER_LABEL) {
         if popover.is_visible().unwrap_or(false) {
+            let _ = popover.emit("popover://hidden", ());
             let _ = popover.hide();
         }
     }
@@ -172,6 +174,7 @@ fn toggle_popover(app: &AppHandle, rect: Rect) {
     };
 
     if popover.is_visible().unwrap_or(false) {
+        let _ = popover.emit("popover://hidden", ());
         let _ = popover.hide();
         if let Some(s) = state {
             s.mark_popover_hidden();
@@ -192,10 +195,7 @@ fn toggle_popover(app: &AppHandle, rect: Rect) {
 }
 
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
-    // Pre-create popover window hidden so clicking the tray icon opens instantaneously
-    let _ = create_popover_window(app);
-
-    // Compact right-click context menu (left-click opens the Apple Control Center popover)
+    // Compact right-click context menu (left-click lazily opens the Apple Control Center popover)
     let open_main = MenuItem::with_id(app, "open_main", "", true, None::<&str>)?;
     let open_settings =
         MenuItem::with_id(app, "tray_open_settings", "", true, Some("CmdOrCtrl+,"))?;
@@ -246,6 +246,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
         quotas: Mutex::new(None),
         last_hidden_at: Mutex::new(None),
         last_rendered_mode: Mutex::new("icon_only".to_string()),
+        last_net_label: Mutex::new(None),
     });
     (state.localize)();
     Ok(state)
@@ -257,6 +258,32 @@ pub fn update_tray_display(app: &AppHandle, snap: &SystemSnapshot, cfg: &TrayDis
     };
 
     if cfg.mode == "net" {
+        let key = crate::tray_icon::net_speed_key(
+            snap.network.tx_bytes_per_sec,
+            snap.network.rx_bytes_per_sec,
+        );
+        let unchanged = app
+            .try_state::<Arc<TrayMenuState>>()
+            .map(|s| {
+                let same_mode = s
+                    .last_rendered_mode
+                    .lock()
+                    .ok()
+                    .map(|m| m.as_str() == "net")
+                    .unwrap_or(false);
+                let same_label = s
+                    .last_net_label
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone())
+                    .as_ref()
+                    == Some(&key);
+                same_mode && same_label
+            })
+            .unwrap_or(false);
+        if unchanged {
+            return;
+        }
         if let Some(img) = crate::tray_icon::render_net_icon(
             snap.network.tx_bytes_per_sec,
             snap.network.rx_bytes_per_sec,
@@ -266,6 +293,9 @@ pub fn update_tray_display(app: &AppHandle, snap: &SystemSnapshot, cfg: &TrayDis
             if let Some(state) = app.try_state::<Arc<TrayMenuState>>() {
                 if let Ok(mut guard) = state.last_rendered_mode.lock() {
                     *guard = "net".to_string();
+                }
+                if let Ok(mut guard) = state.last_net_label.lock() {
+                    *guard = Some(key);
                 }
             }
             return;
