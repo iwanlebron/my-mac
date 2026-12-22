@@ -1,6 +1,5 @@
 mod ai_usage;
 mod brew;
-mod connectivity;
 mod disk_bench;
 mod docker;
 mod env_path;
@@ -178,7 +177,6 @@ pub fn run() {
             ai_usage::get_ai_quotas,
             ai_usage::get_ai_token_analytics,
             ai_usage::link_codex_cli_to_path,
-            connectivity::run_connectivity_diagnostics,
         ])
         .setup(move |app| {
             app.manage(AiUsageState::new(app.path().app_cache_dir().ok()));

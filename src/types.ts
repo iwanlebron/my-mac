@@ -343,20 +343,3 @@ export interface AiTokenAnalytics {
   project_leaderboard: ProjectUsageItem[];
   recent_sessions: SessionUsageItem[];
 }
-
-export interface EndpointProbe {
-  name: string;
-  category: string;
-  url: string;
-  reachable: boolean;
-  latency_ms: number | null;
-  status_code: number | null;
-  error: string | null;
-}
-
-export interface ConnectivityReport {
-  exit_ip: string | null;
-  exit_location: string | null;
-  exit_isp: string | null;
-  probes: EndpointProbe[];
-}

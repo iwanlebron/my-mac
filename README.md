@@ -13,7 +13,7 @@
   <strong>macOS · Tauri 2 · Rust · React 19</strong> · <a href="LICENSE">MIT License</a>
 </p>
 
-Choose one metric to display in the macOS menu bar with MyMacPulse. Track network speed, chip temperature, or how much CPU, memory, or GPU capacity you're using. Open the main window to explore hardware trends, troubleshoot network connections, manage Homebrew and Docker, and check your Codex and Antigravity quotas and usage.
+Choose one metric to display in the macOS menu bar with MyMacPulse. Track network speed, chip temperature, or how much CPU, memory, or GPU capacity you're using. Open the main window to explore hardware trends, test network speed, manage Homebrew and Docker, and check your Codex and Antigravity quotas and usage.
 
 ## Run from source
 
@@ -37,7 +37,7 @@ Homebrew, Docker, and the AI command-line tools are optional. You can monitor ha
 | View | What you can do |
 | --- | --- |
 | Hardware | Track per-core CPU load, GPU usage, memory pressure, and disk space. Temperature, fan speed, and power readings depend on your Mac model. |
-| Network | Watch live upload and download rates, check connectivity to developer services, and measure bandwidth and responsiveness with the built-in macOS `networkQuality` tool. |
+| Network | Watch live upload and download rates and measure bandwidth and responsiveness with the built-in macOS `networkQuality` tool. |
 | Homebrew | Find and install formulae and casks, review available upgrades, start or stop services, and follow command output. |
 | Docker | Start and stop containers and Compose projects, stream logs, open a shell in a container, and manage images and volumes. Requires the Docker CLI and a running Docker engine. |
 | Disk cleanup | Scan developer caches and project directories such as `target`, `node_modules`, and `.next`. Review their sizes and choose what to remove. |
@@ -45,7 +45,7 @@ Homebrew, Docker, and the AI command-line tools are optional. You can monitor ha
 
 ## Data sources and usage notes
 
-- **Network diagnostics** run when you open the Network view. The app contacts GitHub, Homebrew, Docker Hub, npm, crates.io, Go Proxy, and ChatGPT, and queries Cloudflare for public IP and network information. The bandwidth test runs only when you click **Start test**. The last 15 results stay in memory until you quit.
+- **Network speed tests** run only when you click **Start test**. The app saves the last 5 results locally.
 - **AI quotas** refresh periodically in the menu bar. Usage statistics come from local Antigravity session logs and a read-only connection to `~/.codex/state_5.sqlite`. MyMacPulse counts each Codex session's full token total on the date it was last updated, even if it spanned several days. Check screenshots for session titles, project paths, and IP addresses before sharing.
 - **Disk cleanup** deletes the selected project directories directly. You may need to reinstall dependencies or rebuild afterward. Back up any data you need before deleting Docker volumes.
 - **Brewfile export** currently uses a fixed path in the app. To export on another Mac, open the destination directory in Terminal and run `brew bundle dump --file=./Brewfile`.

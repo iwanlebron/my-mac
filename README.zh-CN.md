@@ -13,7 +13,7 @@
   <strong>macOS · Tauri 2 · Rust · React 19</strong> · <a href="LICENSE">MIT License</a>
 </p>
 
-MyMacPulse 可以把网速、CPU、内存、GPU 占用或芯片温度放在 macOS 菜单栏。打开主窗口，可以查看硬件负载曲线、诊断网络、管理 Homebrew 和 Docker，也可以查看 Codex 与 Antigravity 的配额和用量。
+MyMacPulse 可以把网速、CPU、内存、GPU 占用或芯片温度放在 macOS 菜单栏。打开主窗口，可以查看硬件负载曲线、测试网速、管理 Homebrew 和 Docker，也可以查看 Codex 与 Antigravity 的配额和用量。
 
 ## 从源码运行
 
@@ -37,7 +37,7 @@ Homebrew、Docker 和 AI 命令行工具按需安装。只看硬件指标时可�
 | 模块 | 可以做什么 |
 | --- | --- |
 | 硬件概览 | 查看 CPU 各核心负载、GPU 占用、内存压力、磁盘空间，以及机型支持的温度、风扇和功耗读数。 |
-| 网络与测速 | 查看当前网卡的上下行流量，检测开发服务的连通性，调用 macOS 自带的 `networkQuality` 测量带宽和响应能力。 |
+| 网络与测速 | 查看当前网卡的上下行流量，调用 macOS 自带的 `networkQuality` 测量带宽和响应能力。 |
 | Homebrew | 搜索和安装 Formula 或 Cask，查看待升级软件，启停后台服务，跟踪命令输出。 |
 | Docker | 启停容器和 Compose 项目，查看实时日志，进入容器终端，管理镜像和数据卷。需要可用的 Docker CLI 和运行中的引擎。 |
 | 空间清理 | 扫描开发工具缓存和项目中的 `target`、`node_modules`、`.next` 目录，按占用空间选择清理项。 |
@@ -45,7 +45,7 @@ Homebrew、Docker 和 AI 命令行工具按需安装。只看硬件指标时可�
 
 ## 数据来源与使用注意事项
 
-- **网络诊断**　打开「网络与测速」会自动访问 GitHub、Homebrew、Docker Hub、npm、crates.io、Go Proxy 和 ChatGPT，并通过 Cloudflare 查询网络出口信息。点击「开始测速」才会产生带宽测试流量。最近 15 次测速结果保存在内存中，退出应用后清空。
+- **网络测速**　点击「开始测速」才会产生带宽测试流量。应用在本地保存最近 5 次测速结果。
 - **AI 用量**　菜单栏会定期刷新配额。历史用量来自本机的 Antigravity 会话日志和以只读方式打开的 `~/.codex/state_5.sqlite`。Codex 按会话最后更新时间归入统计窗口，跨天会话的累计用量可能集中在最后一天。分享截图前请留意会话标题、项目路径和 IP 地址。
 - **清理与删除**　清理项目产物会直接删除所选目录，之后可能需要重新安装依赖或编译。删除 Docker 数据卷前，请确认其中没有需要保留的数据。
 - **Brewfile 导出**　当前界面使用固定的本机路径。在其他 Mac 上可先进入目标目录，运行 `brew bundle dump --file=./Brewfile` 导出。

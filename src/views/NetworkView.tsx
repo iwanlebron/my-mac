@@ -2,8 +2,8 @@ import { useI18n } from "../i18n";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowDown, ArrowUp, Gauge, Globe, History, Play, RefreshCw, Square, Wifi } from "lucide-react";
-import { ConnectivityReport, SpeedTestProgress, SpeedTestResult, SystemSnapshot } from "../types";
+import { ArrowDown, ArrowUp, Gauge, History, Play, Square, Wifi } from "lucide-react";
+import { SpeedTestProgress, SpeedTestResult, SystemSnapshot } from "../types";
 import { AreaSparkline } from "../components/AreaSparkline";
 import { SpeedGauge } from "../components/SpeedGauge";
 import { formatBytes, formatSpeed } from "../utils/format";
@@ -20,20 +20,6 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
   const result = progress?.phase === "done" ? progress.result : null;
   const rates = running ? progress : result;
   const [testHistory, setTestHistory] = useState<SpeedTestResult[]>([]);
-  const [connReport, setConnReport] = useState<ConnectivityReport | null>(null);
-  const [probing, setProbing] = useState(false);
-
-  const runDiagnostics = async () => {
-    setProbing(true);
-    try {
-      const rep = await invoke<ConnectivityReport>("run_connectivity_diagnostics");
-      setConnReport(rep);
-    } catch {
-      // ignore
-    } finally {
-      setProbing(false);
-    }
-  };
 
   const loadHistory = async () => {
     try {
@@ -46,7 +32,6 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
 
   useEffect(() => {
     loadHistory();
-    runDiagnostics();
     const unlistenPromise = listen<SpeedTestProgress>("speedtest://progress", (event) => {
       const p = event.payload;
       setProgress(p);
@@ -120,66 +105,6 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
           ]}
           height={82}
         />
-      </div>
-
-      {/* Developer Connectivity Diagnostics */}
-      <div className="mac-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2.5">
-            <div
-              className="p-1.5 rounded-lg"
-              style={{ background: "var(--mac-green-soft)", color: "var(--mac-green)" }}
-            >
-              <Globe className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("开发链路连通性与出口诊断")}</h3>
-              <p className="text-[11px] text-[var(--mac-text-secondary)] tabular-nums">
-                {connReport?.exit_ip
-                  ? `${t("当前出口")} ${connReport.exit_ip}${connReport.exit_location ? ` · ${connReport.exit_location}` : ""}${connReport.exit_isp ? ` · ${connReport.exit_isp}` : ""}`
-                  : t("并发检测 GitHub、Homebrew、Docker Hub、npm、Crates、Go Proxy 与 AI 连通延迟")}
-              </p>
-            </div>
-          </div>
-          <button onClick={runDiagnostics} disabled={probing} className="mac-btn-secondary">
-            <RefreshCw className={`w-3.5 h-3.5 ${probing ? "animate-spin" : ""}`} />
-            {probing ? t("检测中...") : t("重新检测")}
-          </button>
-        </div>
-
-        <div className="grid grid-cols-4 max-[1100px]:grid-cols-3 gap-2.5">
-          {(connReport?.probes ?? []).map((p) => {
-            const dotColor = !p.reachable
-              ? "var(--mac-red-bar)"
-              : (p.latency_ms ?? 999) < 300
-                ? "var(--mac-green-bar)"
-                : "var(--mac-orange-bar)";
-            return (
-              <div key={p.name} className="mac-subcard px-3 py-2 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: dotColor }} />
-                    <span className="text-xs font-medium text-[var(--mac-text)] truncate">{p.name}</span>
-                  </div>
-                  <div className="text-[10px] text-[var(--mac-text-tertiary)] mt-0.5">
-                    {p.category === "包管理" || p.category === "容器" ? t(p.category) : p.category}
-                    {p.status_code ? ` · HTTP ${p.status_code}` : ""}
-                  </div>
-                </div>
-                <div
-                  className="text-xs font-semibold tabular-nums shrink-0"
-                  style={{ color: p.reachable ? dotColor : "var(--mac-red)" }}
-                >
-                  {p.reachable && p.latency_ms != null
-                    ? `${p.latency_ms} ms`
-                    : p.error === "连接超时" || p.error === "无法连接"
-                      ? t(p.error)
-                      : p.error ?? t("失败")}
-                </div>
-              </div>
-            );
-          })}
-        </div>
       </div>
 
       {/* Apple networkQuality */}
