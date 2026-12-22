@@ -1,9 +1,22 @@
 import { useI18n } from "../i18n";
-import React from "react";
-import { Activity, BatteryCharging, Cpu, Fan, HardDrive, MemoryStick, Monitor, Thermometer, Zap } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { Activity, BatteryCharging, Cpu, Fan, Gauge, HardDrive, MemoryStick, Monitor, Thermometer, Zap } from "lucide-react";
 import { SystemSnapshot } from "../types";
 import { AreaSparkline } from "../components/AreaSparkline";
 import { formatBytes, formatSpeed, formatUptime } from "../utils/format";
+
+interface DiskHistoryEntry {
+  timestamp_ms: number;
+  read_bytes_per_sec: number;
+  write_bytes_per_sec: number;
+}
+
+type DiskBenchProgress =
+  | { phase: "running"; read_mbps: number; write_mbps: number }
+  | { phase: "done"; result: DiskHistoryEntry }
+  | { phase: "error"; error: string };
 
 interface HardwareViewProps {
   history: SystemSnapshot[];
@@ -12,6 +25,51 @@ interface HardwareViewProps {
 export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
   const { t, locale } = useI18n();
   const latest = history[history.length - 1];
+  const [diskHistory, setDiskHistory] = useState<DiskHistoryEntry[]>([]);
+  const [diskPhase, setDiskPhase] = useState<"idle" | "running" | "error">("idle");
+  const [diskError, setDiskError] = useState<string | null>(null);
+  const [diskLive, setDiskLive] = useState<{ read_mbps: number; write_mbps: number } | null>(null);
+
+  const loadDiskHistory = async () => {
+    try {
+      setDiskHistory(await invoke<DiskHistoryEntry[]>("get_disk_history"));
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    loadDiskHistory();
+    const unlistenPromise = listen<DiskBenchProgress>("diskbench://progress", (event) => {
+      const p = event.payload;
+      if (p.phase === "running") {
+        setDiskPhase("running");
+        setDiskLive({ read_mbps: p.read_mbps, write_mbps: p.write_mbps });
+      } else if (p.phase === "done") {
+        setDiskPhase("idle");
+        setDiskLive(null);
+        setDiskHistory((prev) => [p.result, ...prev].slice(0, 5));
+      } else {
+        setDiskPhase("error");
+        setDiskError(p.error);
+      }
+    });
+    return () => {
+      unlistenPromise.then((u) => u());
+    };
+  }, []);
+
+  const startDiskBench = async () => {
+    setDiskError(null);
+    setDiskPhase("running");
+    setDiskLive(null);
+    try {
+      await invoke("start_disk_bench");
+    } catch (err) {
+      setDiskPhase("error");
+      setDiskError(String(err));
+    }
+  };
 
   if (!latest) {
     return (
@@ -378,6 +436,68 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                 </div>
               </div>
             ))}
+          </div>
+
+          {/* Disk benchmark */}
+          <div className="mt-3 pt-3 border-t border-[var(--mac-divider)]">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-2">
+                <Gauge className="w-3.5 h-3.5" style={{ color: "var(--mac-orange)" }} />
+                <span className="text-xs font-semibold text-[var(--mac-text)]">{t("磁盘测速")}</span>
+                <span className="text-[10px] text-[var(--mac-text-tertiary)] truncate">
+                  {t("顺序读写基准测试（临时文件，自动清理）")}
+                </span>
+              </div>
+              <button
+                onClick={startDiskBench}
+                disabled={diskPhase === "running"}
+                className="mac-btn-secondary shrink-0"
+              >
+                {diskPhase === "running" ? t("磁盘测速中...") : t("开始磁盘测速")}
+              </button>
+            </div>
+
+            {diskPhase === "error" && diskError && (
+              <div
+                className="mb-2 text-[11px] px-2 py-1.5 rounded-lg"
+                style={{ background: "var(--mac-red-soft)", color: "var(--mac-red)" }}
+              >
+                {diskError}
+              </div>
+            )}
+
+            {diskPhase === "running" && diskLive && (
+              <div className="mb-2 flex items-center gap-4 text-xs tabular-nums">
+                <span style={{ color: "var(--mac-green)" }}>
+                  {t("顺序读")} {diskLive.read_mbps.toFixed(0)} MB/s
+                </span>
+                <span style={{ color: "var(--mac-orange)" }}>
+                  {t("顺序写")} {diskLive.write_mbps.toFixed(0)} MB/s
+                </span>
+              </div>
+            )}
+
+            {diskHistory.length === 0 ? (
+              <div className="text-[11px] text-[var(--mac-text-tertiary)] py-1">
+                {t("暂无磁盘测速记录")}
+              </div>
+            ) : (
+              <div className="grid grid-cols-5 gap-2">
+                {diskHistory.map((item) => (
+                  <div key={item.timestamp_ms} className="mac-subcard px-2 py-1.5 text-[10px] tabular-nums">
+                    <div className="text-[var(--mac-text-tertiary)] mb-0.5">
+                      {new Date(item.timestamp_ms).toLocaleTimeString(locale)}
+                    </div>
+                    <div className="font-semibold" style={{ color: "var(--mac-green)" }}>
+                      ↓ {formatBytes(item.read_bytes_per_sec)}/s
+                    </div>
+                    <div className="font-semibold" style={{ color: "var(--mac-orange)" }}>
+                      ↑ {formatBytes(item.write_bytes_per_sec)}/s
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

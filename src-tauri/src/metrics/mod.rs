@@ -57,6 +57,51 @@ fn settings_file_path() -> std::path::PathBuf {
     crate::env_path::home_dir().join(".config/mymacpulse/settings.json")
 }
 
+pub const DISK_HISTORY_LIMIT: usize = 5;
+
+/// One finished disk benchmark (read/write throughput measured over the run).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiskHistoryEntry {
+    pub timestamp_ms: u64,
+    pub read_bytes_per_sec: f64,
+    pub write_bytes_per_sec: f64,
+}
+
+fn disk_history_file_path() -> std::path::PathBuf {
+    crate::env_path::home_dir().join(".config/mymacpulse/disk-history.json")
+}
+
+fn load_disk_history(path: &std::path::Path, limit: usize) -> VecDeque<DiskHistoryEntry> {
+    let mut history: VecDeque<DiskHistoryEntry> = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<DiskHistoryEntry>>(&bytes).ok())
+        .map(VecDeque::from)
+        .unwrap_or_default();
+    while history.len() > limit {
+        history.pop_back();
+    }
+    history
+}
+
+fn save_disk_history(path: &std::path::Path, history: &VecDeque<DiskHistoryEntry>) -> std::io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "history path has no parent"))?;
+    std::fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut tmp, history)?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
+/// Push a new disk benchmark result, keeping the latest `DISK_HISTORY_LIMIT` entries.
+pub fn push_disk_history(history: &mut VecDeque<DiskHistoryEntry>, entry: DiskHistoryEntry) {
+    while history.len() >= DISK_HISTORY_LIMIT {
+        history.pop_back();
+    }
+    history.push_front(entry);
+}
+
 fn load_persisted_config() -> TrayDisplayConfig {
     let path = settings_file_path();
     std::fs::read_to_string(&path)
@@ -76,6 +121,7 @@ fn save_persisted_config(cfg: &TrayDisplayConfig) -> std::io::Result<()> {
 pub struct MetricsState {
     pub history: Mutex<VecDeque<SystemSnapshot>>,
     pub tray_config: Mutex<TrayDisplayConfig>,
+    pub disk_history: Mutex<VecDeque<DiskHistoryEntry>>,
 }
 
 impl MetricsState {
@@ -83,7 +129,25 @@ impl MetricsState {
         Arc::new(Self {
             history: Mutex::new(VecDeque::with_capacity(64)),
             tray_config: Mutex::new(load_persisted_config()),
+            disk_history: Mutex::new(load_disk_history(&disk_history_file_path(), DISK_HISTORY_LIMIT)),
         })
+    }
+
+    /// Record a finished disk benchmark and persist the latest five entries.
+    pub fn push_disk_test(&self, entry: DiskHistoryEntry) {
+        if let Ok(mut hist) = self.disk_history.lock() {
+            push_disk_history(&mut hist, entry);
+            if let Err(e) = save_disk_history(&disk_history_file_path(), &hist) {
+                eprintln!("保存磁盘测速历史失败: {e}");
+            }
+        }
+    }
+
+    pub fn get_disk_history(&self) -> Vec<DiskHistoryEntry> {
+        self.disk_history
+            .lock()
+            .map(|h| h.iter().cloned().collect())
+            .unwrap_or_default()
     }
 
     pub fn push_snapshot(&self, snap: SystemSnapshot) {
@@ -190,6 +254,11 @@ pub fn get_metrics_history(state: tauri::State<'_, Arc<MetricsState>>) -> Vec<Sy
 }
 
 #[tauri::command]
+pub fn get_disk_history(state: tauri::State<'_, Arc<MetricsState>>) -> Vec<DiskHistoryEntry> {
+    state.get_disk_history()
+}
+
+#[tauri::command]
 pub fn get_tray_config(state: tauri::State<'_, Arc<MetricsState>>) -> TrayDisplayConfig {
     state
         .tray_config
@@ -231,6 +300,28 @@ mod tests {
             assert_eq!(saved["language"], value);
             assert_eq!(serde_json::from_value::<TrayDisplayConfig>(saved).unwrap().language, lang);
         }
+    }
+
+    #[test]
+    fn disk_history_keeps_latest_five_and_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("disk-history.json");
+        let mut history = VecDeque::new();
+        for i in 1..=7u64 {
+            push_disk_history(
+                &mut history,
+                DiskHistoryEntry {
+                    timestamp_ms: i,
+                    read_bytes_per_sec: i as f64 * 100.0,
+                    write_bytes_per_sec: i as f64 * 10.0,
+                },
+            );
+        }
+        save_disk_history(&path, &history).unwrap();
+        let reloaded = load_disk_history(&path, DISK_HISTORY_LIMIT);
+        let ids: Vec<u64> = reloaded.iter().map(|e| e.timestamp_ms).collect();
+        assert_eq!(ids, vec![7, 6, 5, 4, 3]);
+        assert_eq!(reloaded.front().unwrap().read_bytes_per_sec, 700.0);
     }
 
     #[test]

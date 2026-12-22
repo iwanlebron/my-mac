@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,7 +28,7 @@ enum SpeedTestProgress {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpeedTestResult {
     pub id: u64,
     pub timestamp_ms: u64,
@@ -38,27 +39,66 @@ pub struct SpeedTestResult {
     pub interface_name: Option<String>,
 }
 
+const SPEED_TEST_HISTORY_LIMIT: usize = 5;
+
 pub struct SpeedTestState {
     cancel: Mutex<Option<CancellationToken>>,
     history: Mutex<VecDeque<SpeedTestResult>>,
+    history_path: Option<PathBuf>,
 }
 
 impl SpeedTestState {
-    pub fn new() -> Arc<Self> {
+    /// `data_dir` is the app's persisted data directory (e.g. `app_data_dir()`).
+    /// History is stored at `<data_dir>/speed-test-history.json` so it survives restarts.
+    pub fn new(data_dir: Option<PathBuf>) -> Arc<Self> {
+        let history_path = data_dir.map(|dir| dir.join("speed-test-history.json"));
+        let history = history_path
+            .as_deref()
+            .map(|path| load_history(path, SPEED_TEST_HISTORY_LIMIT))
+            .unwrap_or_default();
         Arc::new(Self {
             cancel: Mutex::new(None),
-            history: Mutex::new(VecDeque::with_capacity(15)),
+            history: Mutex::new(history),
+            history_path,
         })
     }
 
     fn push_history(&self, item: SpeedTestResult) {
         if let Ok(mut guard) = self.history.lock() {
-            if guard.len() >= 15 {
+            while guard.len() >= SPEED_TEST_HISTORY_LIMIT {
                 guard.pop_back();
             }
             guard.push_front(item);
+            if let Some(path) = &self.history_path {
+                if let Err(e) = save_history(path, &guard) {
+                    eprintln!("保存测速历史失败: {e}");
+                }
+            }
         }
     }
+}
+
+fn load_history(path: &Path, limit: usize) -> VecDeque<SpeedTestResult> {
+    let mut history: VecDeque<SpeedTestResult> = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<SpeedTestResult>>(&bytes).ok())
+        .map(VecDeque::from)
+        .unwrap_or_default();
+    while history.len() > limit {
+        history.pop_back();
+    }
+    history
+}
+
+fn save_history(path: &Path, history: &VecDeque<SpeedTestResult>) -> std::io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "history path has no parent"))?;
+    std::fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut tmp, history)?;
+    tmp.persist(path)?;
+    Ok(())
 }
 
 fn emit_progress(app: &AppHandle, progress: SpeedTestProgress) {
@@ -274,6 +314,43 @@ mod tests {
         );
         assert_eq!(live_rates("Downlink capacity: 9.385 Mbps"), None);
         assert_eq!(live_rates("Downlink: 9.385 Mbps, 70 RPM - Uplink:"), None);
+    }
+
+    fn result(id: u64) -> SpeedTestResult {
+        SpeedTestResult {
+            id,
+            timestamp_ms: id,
+            ping_ms: Some(10.0),
+            download_mbps: 100.0,
+            upload_mbps: 50.0,
+            responsiveness_rpm: Some(80.0),
+            interface_name: Some("en0".into()),
+        }
+    }
+
+    #[test]
+    fn keeps_only_the_latest_five_results() {
+        let state = SpeedTestState::new(None);
+        for id in 1..=7 {
+            state.push_history(result(id));
+        }
+        let ids: Vec<u64> = state.history.lock().unwrap().iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec![7, 6, 5, 4, 3]);
+    }
+
+    #[test]
+    fn persists_history_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let state = SpeedTestState::new(Some(dir.path().to_path_buf()));
+            for id in 1..=6 {
+                state.push_history(result(id));
+            }
+        }
+        let reloaded = SpeedTestState::new(Some(dir.path().to_path_buf()));
+        let ids: Vec<u64> = reloaded.history.lock().unwrap().iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec![6, 5, 4, 3, 2]);
+        assert_eq!(reloaded.history.lock().unwrap().front().unwrap().download_mbps, 100.0);
     }
 
     #[test]

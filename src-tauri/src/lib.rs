@@ -1,6 +1,7 @@
 mod ai_usage;
 mod brew;
 mod connectivity;
+mod disk_bench;
 mod docker;
 mod env_path;
 mod i18n;
@@ -132,7 +133,6 @@ fn set_window_theme(app: AppHandle, theme: String) -> Result<(), String> {
 pub fn run() {
     let metrics_state = MetricsState::new();
     i18n::apply(metrics_state.tray_config.lock().unwrap().language);
-    let speedtest_state = SpeedTestState::new();
     let brew_state = BrewState::new();
     let docker_state = DockerState::new();
 
@@ -140,7 +140,6 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .manage(metrics_state)
-        .manage(speedtest_state)
         .manage(brew_state)
         .manage(docker_state)
         .invoke_handler(tauri::generate_handler![
@@ -152,11 +151,13 @@ pub fn run() {
             set_window_theme,
             i18n::get_locale,
             metrics::get_metrics_history,
+            metrics::get_disk_history,
             metrics::get_tray_config,
             metrics::set_tray_config,
             speedtest::start_speed_test,
             speedtest::cancel_speed_test,
             speedtest::get_speed_test_history,
+            disk_bench::start_disk_bench,
             brew::get_brew_overview,
             brew::search_brew,
             brew::control_brew_service,
@@ -181,6 +182,8 @@ pub fn run() {
         ])
         .setup(move |app| {
             app.manage(AiUsageState::new(app.path().app_cache_dir().ok()));
+            app.manage(SpeedTestState::new(app.path().app_data_dir().ok()));
+            app.manage(disk_bench::DiskBenchState::new());
             // Attach native macOS Application Menu with "设置… (⌘,)"
             if let Ok(menu) = Menu::default(app.handle()) {
                 if let Ok(items) = menu.items() {
