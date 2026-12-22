@@ -5,6 +5,7 @@ pub mod memory;
 pub mod network;
 pub mod thermal_power;
 
+use crate::i18n::{self, Language};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -38,6 +39,8 @@ pub struct TrayDisplayConfig {
     pub mode: String,
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
+    #[serde(default)]
+    pub language: Language,
 }
 
 impl Default for TrayDisplayConfig {
@@ -45,6 +48,7 @@ impl Default for TrayDisplayConfig {
         Self {
             mode: "icon_only".to_string(),
             close_to_tray: true,
+            language: Language::System,
         }
     }
 }
@@ -61,14 +65,12 @@ fn load_persisted_config() -> TrayDisplayConfig {
         .unwrap_or_default()
 }
 
-fn save_persisted_config(cfg: &TrayDisplayConfig) {
+fn save_persisted_config(cfg: &TrayDisplayConfig) -> std::io::Result<()> {
     let path = settings_file_path();
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
-    if let Ok(json) = serde_json::to_string_pretty(cfg) {
-        let _ = std::fs::write(&path, json);
-    }
+    std::fs::write(path, serde_json::to_vec_pretty(cfg)?)
 }
 
 pub struct MetricsState {
@@ -198,19 +200,38 @@ pub fn get_tray_config(state: tauri::State<'_, Arc<MetricsState>>) -> TrayDispla
 
 #[tauri::command]
 pub fn set_tray_config(
+    app: tauri::AppHandle,
     config: TrayDisplayConfig,
     state: tauri::State<'_, Arc<MetricsState>>,
-) -> TrayDisplayConfig {
-    if let Ok(mut c) = state.tray_config.lock() {
-        *c = config.clone();
+) -> Result<TrayDisplayConfig, String> {
+    let mut current = state.tray_config.lock().map_err(|e| e.to_string())?;
+    save_persisted_config(&config).map_err(|e| e.to_string())?;
+    *current = config.clone();
+    drop(current);
+    if i18n::apply(config.language) {
+        crate::update_language(&app);
     }
-    save_persisted_config(&config);
-    config
+    Ok(config)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_defaults_to_system_and_preserves_existing_preferences() {
+        let mut config: TrayDisplayConfig =
+            serde_json::from_str(r#"{"mode":"net","close_to_tray":false}"#).unwrap();
+        assert_eq!(config.language, Language::System);
+        assert_eq!(config.mode, "net");
+        assert!(!config.close_to_tray);
+        for (lang, value) in [(Language::English, "en"), (Language::Chinese, "zh-CN"), (Language::System, "system")] {
+            config.language = lang;
+            let saved = serde_json::to_value(&config).unwrap();
+            assert_eq!(saved["language"], value);
+            assert_eq!(serde_json::from_value::<TrayDisplayConfig>(saved).unwrap().language, lang);
+        }
+    }
 
     #[test]
     fn test_hardware_collectors_on_mac() {

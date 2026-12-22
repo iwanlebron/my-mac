@@ -26,7 +26,9 @@ bun install --frozen-lockfile
 bun run tauri dev
 ```
 
-The app interface is currently in Simplified Chinese. Open **设置** (Settings) and choose a metric under **顶部菜单栏显示** (Menu bar display). To keep monitoring after you close the window, set **关闭主窗口时** (When closing the main window) to **退居菜单栏常驻** (Keep running in the menu bar).
+MyMacPulse uses Simplified Chinese when the primary macOS language is Chinese and English otherwise. Open **Settings → Language** (设置 → 语言) to choose **English**, **简体中文**, or **System default**. The change takes effect immediately and is saved for future launches.
+
+Choose a metric under **Menu bar display**. To keep monitoring after you close the window, set **When closing the main window** to **Keep in menu bar**.
 
 Homebrew, Docker, and the AI command-line tools are optional. You can monitor hardware without installing them.
 
@@ -43,7 +45,7 @@ Homebrew, Docker, and the AI command-line tools are optional. You can monitor ha
 
 ## Data sources and usage notes
 
-- **Network diagnostics** run when you open the Network view. The app contacts GitHub, Homebrew, Docker Hub, npm, crates.io, Go Proxy, and ChatGPT, and queries Cloudflare for public IP and network information. The bandwidth test runs only when you click **开始测速** (Start test). The last 15 results stay in memory until you quit.
+- **Network diagnostics** run when you open the Network view. The app contacts GitHub, Homebrew, Docker Hub, npm, crates.io, Go Proxy, and ChatGPT, and queries Cloudflare for public IP and network information. The bandwidth test runs only when you click **Start test**. The last 15 results stay in memory until you quit.
 - **AI quotas** refresh periodically in the menu bar. Usage statistics come from local Antigravity session logs and a read-only connection to `~/.codex/state_5.sqlite`. MyMacPulse counts each Codex session's full token total on the date it was last updated, even if it spanned several days. Check screenshots for session titles, project paths, and IP addresses before sharing.
 - **Disk cleanup** deletes the selected project directories directly. You may need to reinstall dependencies or rebuild afterward. Back up any data you need before deleting Docker volumes.
 - **Brewfile export** currently uses a fixed path in the app. To export on another Mac, open the destination directory in Terminal and run `brew bundle dump --file=./Brewfile`.
@@ -54,6 +56,7 @@ Homebrew, Docker, and the AI command-line tools are optional. You can monitor ha
 | --- | --- |
 | `bun run tauri build` | Build and package the desktop app. The default output directory is `src-tauri/target/release/bundle/`. |
 | `bun run build` | Type-check and build the frontend. |
+| `bun test` | Run the language and formatting tests. |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Run the Rust tests. Some tests require local hardware and existing AI session data. The live bandwidth test is skipped by default. |
 
 `bun run dev` starts the Vite frontend alone. Use `bun run tauri dev` for hardware monitoring, menu bar integration, and local commands.

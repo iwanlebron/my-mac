@@ -1,3 +1,4 @@
+use crate::i18n::{tr, tr_format};
 use crate::env_path::{command_with_env, resolve_binary};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -189,7 +190,7 @@ pub async fn get_docker_overview() -> DockerOverview {
             images: Vec::new(),
             volumes: Vec::new(),
             disk_usage: Vec::new(),
-            error: Some("未检测到 docker CLI".to_string()),
+            error: Some(tr("未检测到 docker CLI", "Docker CLI not detected").to_string()),
         };
     };
 
@@ -358,7 +359,7 @@ pub async fn control_docker_engine(action: String) -> Result<String, String> {
         let arg = match action.as_str() {
             "start" => "start",
             "stop" => "stop",
-            _ => return Err("不支持的引擎操作".to_string()),
+            _ => return Err(tr("不支持的引擎操作", "Unsupported engine action").to_string()),
         };
         let out = command_with_env(&orb)
             .arg(arg)
@@ -366,7 +367,7 @@ pub async fn control_docker_engine(action: String) -> Result<String, String> {
             .await
             .map_err(|e| e.to_string())?;
         if out.status.success() {
-            return Ok(format!("OrbStack {arg} 成功"));
+            return Ok(tr_format!("OrbStack {arg} 成功", "OrbStack {arg} succeeded"));
         }
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -378,16 +379,16 @@ pub async fn control_docker_engine(action: String) -> Result<String, String> {
             .await
             .map_err(|e| e.to_string())?;
         if out.status.success() {
-            return Ok("正在启动 Docker Desktop".to_string());
+            return Ok(tr("正在启动 Docker Desktop", "Starting Docker Desktop").to_string());
         }
     }
 
-    Err("未找到可控制的 OrbStack 或 Docker Desktop".to_string())
+    Err(tr("未找到可控制的 OrbStack 或 Docker Desktop", "No supported OrbStack or Docker Desktop installation found").to_string())
 }
 
 #[tauri::command]
 pub async fn control_docker_container(id: String, action: String) -> Result<String, String> {
-    let docker = find_docker().ok_or_else(|| "未找到 docker CLI".to_string())?;
+    let docker = find_docker().ok_or_else(|| tr("未找到 docker CLI", "Docker CLI not found").to_string())?;
     let args: Vec<&str> = match action.as_str() {
         "start" => vec!["start", &id],
         "stop" => vec!["stop", &id],
@@ -396,7 +397,7 @@ pub async fn control_docker_container(id: String, action: String) -> Result<Stri
         "unpause" => vec!["unpause", &id],
         "remove" => vec!["rm", &id],
         "remove_force" => vec!["rm", "-f", &id],
-        _ => return Err("不支持的容器操作".to_string()),
+        _ => return Err(tr("不支持的容器操作", "Unsupported container action").to_string()),
     };
     let out = command_with_env(&docker)
         .args(&args)
@@ -413,16 +414,16 @@ pub async fn control_docker_container(id: String, action: String) -> Result<Stri
 #[tauri::command]
 pub async fn control_compose_project(project: String, action: String) -> Result<String, String> {
     if !matches!(action.as_str(), "start" | "stop" | "restart") {
-        return Err("不支持的 Compose 操作".to_string());
+        return Err(tr("不支持的 Compose 操作", "Unsupported Compose action").to_string());
     }
-    let docker = find_docker().ok_or_else(|| "未找到 docker CLI".to_string())?;
+    let docker = find_docker().ok_or_else(|| tr("未找到 docker CLI", "Docker CLI not found").to_string())?;
     let out = command_with_env(&docker)
         .args(["compose", "-p", &project, &action])
         .output()
         .await
         .map_err(|e| e.to_string())?;
     if out.status.success() {
-        Ok(format!("Compose {project} {action} 成功"))
+        Ok(tr_format!("Compose {project} {action} 成功", "Compose {project} {action} succeeded"))
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
@@ -435,7 +436,7 @@ pub async fn open_docker_shell(container: String) -> Result<(), String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
     if !valid {
-        return Err("容器名包含非法字符".to_string());
+        return Err(tr("容器名包含非法字符", "Invalid characters in container name").to_string());
     }
     let script = format!(
         r#"tell application "Terminal"
@@ -462,7 +463,7 @@ pub async fn start_docker_logs(
     state: tauri::State<'_, Arc<DockerState>>,
     container: String,
 ) -> Result<(), String> {
-    let docker = find_docker().ok_or_else(|| "未找到 docker CLI".to_string())?;
+    let docker = find_docker().ok_or_else(|| tr("未找到 docker CLI", "Docker CLI not found").to_string())?;
     let token = CancellationToken::new();
     state.set_log_token(token.clone());
 
@@ -538,7 +539,7 @@ pub async fn start_docker_logs(
             "docker://log",
             DockerLogEvent {
                 container,
-                line: "--- 日志流已停止 ---".to_string(),
+                line: tr("--- 日志流已停止 ---", "--- Log stream stopped ---").to_string(),
                 done: true,
             },
         );
@@ -556,9 +557,9 @@ pub fn stop_docker_logs(state: tauri::State<'_, Arc<DockerState>>) {
 pub async fn pull_docker_image(app: AppHandle, image: String) -> Result<i32, String> {
     let img = image.trim().to_string();
     if img.is_empty() {
-        return Err("镜像名不能为空".to_string());
+        return Err(tr("镜像名不能为空", "Image name cannot be empty").to_string());
     }
-    let docker = find_docker().ok_or_else(|| "未找到 docker CLI".to_string())?;
+    let docker = find_docker().ok_or_else(|| tr("未找到 docker CLI", "Docker CLI not found").to_string())?;
     let mut cmd = command_with_env(&docker);
     cmd.args(["pull", &img])
         .stdout(std::process::Stdio::piped())
@@ -610,7 +611,7 @@ pub async fn pull_docker_image(app: AppHandle, image: String) -> Result<i32, Str
         "docker://pull-log",
         DockerLogEvent {
             container: img,
-            line: format!("拉取结束 (exit code: {code})"),
+            line: tr_format!("拉取结束 (exit code: {code})", "Pull finished (exit code: {code})"),
             done: true,
         },
     );
@@ -619,7 +620,7 @@ pub async fn pull_docker_image(app: AppHandle, image: String) -> Result<i32, Str
 
 #[tauri::command]
 pub async fn remove_docker_image(id: String, force: bool) -> Result<String, String> {
-    let docker = find_docker().ok_or_else(|| "未找到 docker CLI".to_string())?;
+    let docker = find_docker().ok_or_else(|| tr("未找到 docker CLI", "Docker CLI not found").to_string())?;
     let args: Vec<&str> = if force {
         vec!["rmi", "-f", &id]
     } else {
@@ -639,7 +640,7 @@ pub async fn remove_docker_image(id: String, force: bool) -> Result<String, Stri
 
 #[tauri::command]
 pub async fn remove_docker_volume(name: String) -> Result<String, String> {
-    let docker = find_docker().ok_or_else(|| "未找到 docker CLI".to_string())?;
+    let docker = find_docker().ok_or_else(|| tr("未找到 docker CLI", "Docker CLI not found").to_string())?;
     let out = command_with_env(&docker)
         .args(["volume", "rm", &name])
         .output()
@@ -654,7 +655,7 @@ pub async fn remove_docker_volume(name: String) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn prune_docker(scope: String) -> Result<String, String> {
-    let docker = find_docker().ok_or_else(|| "未找到 docker CLI".to_string())?;
+    let docker = find_docker().ok_or_else(|| tr("未找到 docker CLI", "Docker CLI not found").to_string())?;
     let output_text = match scope.as_str() {
         "build_cache" => {
             let out = command_with_env(&docker)
@@ -695,7 +696,7 @@ pub async fn prune_docker(scope: String) -> Result<String, String> {
             }
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         }
-        _ => return Err("不支持的清理范围".to_string()),
+        _ => return Err(tr("不支持的清理范围", "Unsupported cleanup scope").to_string()),
     };
     Ok(output_text)
 }

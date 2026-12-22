@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -12,6 +13,7 @@ interface NetworkViewProps {
 }
 
 export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
+  const { t, locale } = useI18n();
   const latest = history[history.length - 1];
   const [progress, setProgress] = useState<SpeedTestProgress | null>(null);
   const running = progress?.phase === "running";
@@ -84,29 +86,29 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
               <Wifi className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">实时网络吞吐</h2>
+              <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("实时网络吞吐")}</h2>
               <p className="text-[11px] text-[var(--mac-text-secondary)] tabular-nums">
-                接口 {latest?.network.interface_name ?? "en0"} · IPv4 {latest?.network.local_ipv4 ?? "-"}
+                {t("接口")} {latest?.network.interface_name ?? "en0"} · IPv4 {latest?.network.local_ipv4 ?? "-"}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-5 text-xs tabular-nums">
             <div className="flex items-center gap-1.5">
               <ArrowDown className="w-3.5 h-3.5" style={{ color: "var(--mac-green)" }} />
-              <span className="text-[var(--mac-text-secondary)]">下行</span>
+              <span className="text-[var(--mac-text-secondary)]">{t("下行")}</span>
               <span className="font-semibold text-sm" style={{ color: "var(--mac-green)" }}>
                 {formatSpeed(latest?.network.rx_bytes_per_sec ?? 0)}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <ArrowUp className="w-3.5 h-3.5" style={{ color: "var(--mac-purple)" }} />
-              <span className="text-[var(--mac-text-secondary)]">上行</span>
+              <span className="text-[var(--mac-text-secondary)]">{t("上行")}</span>
               <span className="font-semibold text-sm" style={{ color: "var(--mac-purple)" }}>
                 {formatSpeed(latest?.network.tx_bytes_per_sec ?? 0)}
               </span>
             </div>
             <div className="text-[11px] text-[var(--mac-text-tertiary)] border-l border-[var(--mac-divider)] pl-4">
-              累计 ↓ {formatBytes(latest?.network.total_rx_bytes ?? 0)} · ↑{" "}
+              {t("累计 ↓")} {formatBytes(latest?.network.total_rx_bytes ?? 0)} · ↑{" "}
               {formatBytes(latest?.network.total_tx_bytes ?? 0)}
             </div>
           </div>
@@ -131,21 +133,21 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
               <Globe className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">开发链路连通性与出口诊断</h3>
+              <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("开发链路连通性与出口诊断")}</h3>
               <p className="text-[11px] text-[var(--mac-text-secondary)] tabular-nums">
                 {connReport?.exit_ip
-                  ? `当前出口 ${connReport.exit_ip}${connReport.exit_location ? ` · ${connReport.exit_location}` : ""}${connReport.exit_isp ? ` · ${connReport.exit_isp}` : ""}`
-                  : "并发检测 GitHub、Homebrew、Docker Hub、npm、Crates、Go Proxy 与 AI 连通延迟"}
+                  ? `${t("当前出口")} ${connReport.exit_ip}${connReport.exit_location ? ` · ${connReport.exit_location}` : ""}${connReport.exit_isp ? ` · ${connReport.exit_isp}` : ""}`
+                  : t("并发检测 GitHub、Homebrew、Docker Hub、npm、Crates、Go Proxy 与 AI 连通延迟")}
               </p>
             </div>
           </div>
           <button onClick={runDiagnostics} disabled={probing} className="mac-btn-secondary">
             <RefreshCw className={`w-3.5 h-3.5 ${probing ? "animate-spin" : ""}`} />
-            {probing ? "检测中..." : "重新检测"}
+            {probing ? t("检测中...") : t("重新检测")}
           </button>
         </div>
 
-        <div className="grid grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-4 max-[1100px]:grid-cols-3 gap-2.5">
           {(connReport?.probes ?? []).map((p) => {
             const dotColor = !p.reachable
               ? "var(--mac-red-bar)"
@@ -160,7 +162,7 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
                     <span className="text-xs font-medium text-[var(--mac-text)] truncate">{p.name}</span>
                   </div>
                   <div className="text-[10px] text-[var(--mac-text-tertiary)] mt-0.5">
-                    {p.category}
+                    {p.category === "包管理" || p.category === "容器" ? t(p.category) : p.category}
                     {p.status_code ? ` · HTTP ${p.status_code}` : ""}
                   </div>
                 </div>
@@ -168,7 +170,11 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
                   className="text-xs font-semibold tabular-nums shrink-0"
                   style={{ color: p.reachable ? dotColor : "var(--mac-red)" }}
                 >
-                  {p.reachable && p.latency_ms != null ? `${p.latency_ms} ms` : p.error ?? "失败"}
+                  {p.reachable && p.latency_ms != null
+                    ? `${p.latency_ms} ms`
+                    : p.error === "连接超时" || p.error === "无法连接"
+                      ? t(p.error)
+                      : p.error ?? t("失败")}
                 </div>
               </div>
             );
@@ -182,7 +188,7 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <Gauge className="w-4 h-4" style={{ color: "var(--mac-accent)" }} />
-              <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">网络测速</h3>
+              <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("网络测速")}</h3>
             </div>
             <span className="text-xs text-[var(--mac-text-secondary)]">Apple networkQuality</span>
           </div>
@@ -203,7 +209,7 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
               {!running ? (
                 <button onClick={handleStart} className="mac-btn-primary px-5 py-2">
                   <Play className="w-3.5 h-3.5 fill-current" />
-                  开始测速
+                  {t("开始测速")}
                 </button>
               ) : (
                 <button
@@ -212,7 +218,7 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
                   style={{ background: "var(--mac-red-soft)", color: "var(--mac-red)" }}
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
-                  停止测速
+                  {t("停止测速")}
                 </button>
               )}
             </div>
@@ -220,25 +226,27 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
 
           <div className="mt-4 grid grid-cols-4 gap-2 pt-3 border-t border-[var(--mac-divider)] text-center">
             <div className="mac-subcard p-2">
-              <div className="text-[10px] text-[var(--mac-text-secondary)]">下载带宽</div>
+              <div className="text-[10px] text-[var(--mac-text-secondary)]">{t("下载带宽")}</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: "var(--mac-green)" }}>
                 {rates?.download_mbps != null ? `${rates.download_mbps.toFixed(1)} Mbps` : "-"}
               </div>
             </div>
             <div className="mac-subcard p-2">
-              <div className="text-[10px] text-[var(--mac-text-secondary)]">上传带宽</div>
+              <div className="text-[10px] text-[var(--mac-text-secondary)]">{t("上传带宽")}</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: "var(--mac-purple)" }}>
                 {rates?.upload_mbps != null ? `${rates.upload_mbps.toFixed(1)} Mbps` : "-"}
               </div>
             </div>
             <div className="mac-subcard p-2">
-              <div className="text-[10px] text-[var(--mac-text-secondary)]">空闲延迟</div>
+              <div className="text-[10px] text-[var(--mac-text-secondary)]">{t("空闲延迟")}</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: "var(--mac-accent)" }}>
                 {result?.ping_ms != null ? `${result.ping_ms.toFixed(0)} ms` : "-"}
               </div>
             </div>
             <div className="mac-subcard p-2">
-              <div className="text-[10px] text-[var(--mac-text-secondary)]">响应度 (RPM)</div>
+              <div className="text-[10px] text-[var(--mac-text-secondary)]" title={t("响应度")}>
+                {t("响应度 (RPM)")}
+              </div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--mac-text)]">
                 {result?.responsiveness_rpm != null ? Math.round(result.responsiveness_rpm) : "-"}
               </div>
@@ -250,11 +258,11 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
         <div className="col-span-5 mac-card p-4 flex flex-col">
           <div className="flex items-center gap-2 mb-3">
             <History className="w-4 h-4 text-[var(--mac-text-secondary)]" />
-            <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">测速历史记录</h3>
+            <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("测速历史记录")}</h3>
           </div>
           {testHistory.length === 0 ? (
             <div className="flex-1 flex items-center justify-center text-xs text-[var(--mac-text-tertiary)]">
-              暂无测速记录，点击左侧「开始测速」
+              {t("暂无测速记录，点击左侧「开始测速」")}
             </div>
           ) : (
             <div className="space-y-2 overflow-y-auto max-h-[340px] pr-1">
@@ -262,7 +270,7 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
                 <div key={item.id} className="mac-subcard p-3 text-xs">
                   <div className="flex items-center justify-between text-[11px] text-[var(--mac-text-secondary)] mb-1.5">
                     <span className="font-medium text-[var(--mac-text)]">Apple networkQuality</span>
-                    <span>{new Date(item.timestamp_ms).toLocaleTimeString()}</span>
+                    <span>{new Date(item.timestamp_ms).toLocaleTimeString(locale)}</span>
                   </div>
                   <div className="flex items-center justify-between tabular-nums">
                     <span className="font-semibold" style={{ color: "var(--mac-green)" }}>

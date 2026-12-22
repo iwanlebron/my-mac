@@ -1,3 +1,4 @@
+use crate::i18n::{tr, tr_format};
 use std::sync::{Arc, Mutex};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -9,7 +10,19 @@ use crate::metrics::{format_bytes_human, format_speed_human, SystemSnapshot};
 
 pub const MAIN_TRAY_ID: &str = "main-tray";
 
+#[derive(Clone)]
+struct DevStatus {
+    services: Vec<crate::brew::BrewService>,
+    engine: String,
+    running: bool,
+    running_count: usize,
+    total: usize,
+}
+
 pub struct TrayMenuState {
+    localize: Box<dyn Fn() + Send + Sync>,
+    dev: Mutex<Option<DevStatus>>,
+    quotas: Mutex<Option<crate::ai_usage::AiQuotasResponse>>,
     pub cpu_item: MenuItem<Wry>,
     pub mem_item: MenuItem<Wry>,
     pub gpu_item: MenuItem<Wry>,
@@ -22,7 +35,6 @@ pub struct TrayMenuState {
     pub brew_submenu: Submenu<Wry>,
     pub docker_status_item: MenuItem<Wry>,
     pub docker_toggle_item: MenuItem<Wry>,
-    pub docker_running: Mutex<bool>,
 }
 
 fn open_main_tab(app: &AppHandle, tab: Option<&str>) {
@@ -37,31 +49,68 @@ fn open_main_tab(app: &AppHandle, tab: Option<&str>) {
 }
 
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
-    let hw_header = PredefinedMenuItem::section_header(app, "实时硬件状态")?;
-    let cpu_item = MenuItem::with_id(app, "nav_hw_cpu", "CPU 处理器:  采集中...", true, None::<&str>)?;
-    let mem_item = MenuItem::with_id(app, "nav_hw_mem", "统一内存:    采集中...", true, None::<&str>)?;
-    let gpu_item = MenuItem::with_id(app, "nav_hw_gpu", "GPU 引擎:    采集中...", true, None::<&str>)?;
-    let thermal_item = MenuItem::with_id(app, "nav_hw_thermal", "温度与功耗:  采集中...", true, None::<&str>)?;
-    let disk_item = MenuItem::with_id(app, "nav_hw_disk", "磁盘空间:    采集中...", true, None::<&str>)?;
-    let net_item = MenuItem::with_id(app, "nav_net", "实时网络:    采集中...", true, None::<&str>)?;
+    let hw_header = PredefinedMenuItem::section_header(app, "")?;
+    let cpu_item = MenuItem::with_id(
+        app,
+        "nav_hw_cpu",
+        tr("CPU 处理器:  采集中...", "CPU: Collecting…"),
+        true,
+        None::<&str>,
+    )?;
+    let mem_item = MenuItem::with_id(
+        app,
+        "nav_hw_mem",
+        tr("统一内存:    采集中...", "Unified Memory: Collecting…"),
+        true,
+        None::<&str>,
+    )?;
+    let gpu_item = MenuItem::with_id(
+        app,
+        "nav_hw_gpu",
+        tr("GPU 引擎:    采集中...", "GPU: Collecting…"),
+        true,
+        None::<&str>,
+    )?;
+    let thermal_item = MenuItem::with_id(
+        app,
+        "nav_hw_thermal",
+        tr(
+            "温度与功耗:  采集中...",
+            "Temperature and Power: Collecting…",
+        ),
+        true,
+        None::<&str>,
+    )?;
+    let disk_item = MenuItem::with_id(
+        app,
+        "nav_hw_disk",
+        tr("磁盘空间:    采集中...", "Disk Space: Collecting…"),
+        true,
+        None::<&str>,
+    )?;
+    let net_item = MenuItem::with_id(
+        app,
+        "nav_net",
+        tr("实时网络:    采集中...", "Network: Collecting…"),
+        true,
+        None::<&str>,
+    )?;
 
     let sep1 = PredefinedMenuItem::separator(app)?;
-    let dev_header = PredefinedMenuItem::section_header(app, "开发服务与 AI 配额")?;
+    let dev_header = PredefinedMenuItem::section_header(app, "")?;
 
     // AI Submenu
-    let ai_agy_gemini_item =
-        MenuItem::with_id(app, "ai_agy_g", "AGY Gemini: 正在同步...", true, None::<&str>)?;
+    let ai_agy_gemini_item = MenuItem::with_id(app, "ai_agy_g", "", true, None::<&str>)?;
     let ai_agy_other_item =
         MenuItem::with_id(app, "ai_agy_o", "AGY Claude/GPT: --", true, None::<&str>)?;
-    let ai_gpt_item =
-        MenuItem::with_id(app, "ai_gpt", "GPT Codex (Plus): 正在同步...", true, None::<&str>)?;
+    let ai_gpt_item = MenuItem::with_id(app, "ai_gpt", "", true, None::<&str>)?;
     let ai_sep = PredefinedMenuItem::separator(app)?;
-    let ai_refresh = MenuItem::with_id(app, "ai_refresh", "立即刷新 AI 配额", true, None::<&str>)?;
-    let open_ai = MenuItem::with_id(app, "open_ai", "打开 AI 用量中心...", true, None::<&str>)?;
+    let ai_refresh = MenuItem::with_id(app, "ai_refresh", "", true, None::<&str>)?;
+    let open_ai = MenuItem::with_id(app, "open_ai", "", true, None::<&str>)?;
     let ai_submenu = Submenu::with_id_and_items(
         app,
         "sub_ai",
-        "AI 剩余额度",
+        "",
         true,
         &[
             &ai_agy_gemini_item,
@@ -74,42 +123,42 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
     )?;
 
     // Brew Services Submenu (populated asynchronously)
-    let brew_loading = MenuItem::with_id(app, "brew_loading", "正在读取服务...", false, None::<&str>)?;
+    let brew_loading = MenuItem::with_id(app, "brew_loading", "", false, None::<&str>)?;
     let brew_sep = PredefinedMenuItem::separator(app)?;
-    let open_brew =
-        MenuItem::with_id(app, "open_homebrew", "打开 Homebrew 管理...", true, None::<&str>)?;
+    let open_brew = MenuItem::with_id(app, "open_homebrew", "", true, None::<&str>)?;
     let brew_submenu = Submenu::with_id_and_items(
         app,
         "sub_brew",
-        "Homebrew 服务",
+        "",
         true,
         &[&brew_loading, &brew_sep, &open_brew],
     )?;
 
     // Docker Submenu
-    let docker_status_item =
-        MenuItem::with_id(app, "docker_status", "Docker / OrbStack: 检测中...", false, None::<&str>)?;
-    let docker_toggle_item =
-        MenuItem::with_id(app, "docker_toggle", "启动 / 停止容器引擎", true, None::<&str>)?;
+    let docker_status_item = MenuItem::with_id(app, "docker_status", "", false, None::<&str>)?;
+    let docker_toggle_item = MenuItem::with_id(app, "docker_toggle", "", true, None::<&str>)?;
     let docker_sep = PredefinedMenuItem::separator(app)?;
-    let open_docker =
-        MenuItem::with_id(app, "open_docker", "打开 Docker 管理...", true, None::<&str>)?;
+    let open_docker = MenuItem::with_id(app, "open_docker", "", true, None::<&str>)?;
     let docker_submenu = Submenu::with_id_and_items(
         app,
         "sub_docker",
-        "Docker 容器引擎",
+        "",
         true,
-        &[&docker_status_item, &docker_toggle_item, &docker_sep, &open_docker],
+        &[
+            &docker_status_item,
+            &docker_toggle_item,
+            &docker_sep,
+            &open_docker,
+        ],
     )?;
 
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let open_speed = MenuItem::with_id(app, "open_speedtest", "开始网络测速...", true, None::<&str>)?;
-    let open_main = MenuItem::with_id(app, "open_main", "打开主控制台", true, None::<&str>)?;
+    let open_speed = MenuItem::with_id(app, "open_speedtest", "", true, None::<&str>)?;
+    let open_main = MenuItem::with_id(app, "open_main", "", true, None::<&str>)?;
     let open_settings =
-        MenuItem::with_id(app, "tray_open_settings", "设置…", true, Some("CmdOrCtrl+,"))?;
+        MenuItem::with_id(app, "tray_open_settings", "", true, Some("CmdOrCtrl+,"))?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let quit_item =
-        MenuItem::with_id(app, "quit_app", "退出 MyMacPulse", true, Some("CmdOrCtrl+Q"))?;
+    let quit_item = MenuItem::with_id(app, "quit_app", "", true, Some("CmdOrCtrl+Q"))?;
 
     let menu = Menu::with_items(
         app,
@@ -135,6 +184,23 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
         ],
     )?;
 
+    let brew_menu = brew_submenu.clone();
+    let localize = move || {
+        let _ = hw_header.set_text(tr("实时硬件状态", "Live Hardware"));
+        let _ = dev_header.set_text(tr("开发服务与 AI 配额", "Developer Services and AI Quotas"));
+        let _ = ai_refresh.set_text(tr("立即刷新 AI 配额", "Refresh AI Quotas"));
+        let _ = open_ai.set_text(tr("打开 AI 用量中心...", "Open AI Quotas and Usage…"));
+        let _ = ai_submenu.set_text(tr("AI 剩余额度", "Remaining AI Quotas"));
+        let _ = brew_loading.set_text(tr("正在读取服务...", "Loading services…"));
+        let _ = open_brew.set_text(tr("打开 Homebrew 管理...", "Open Homebrew…"));
+        let _ = brew_menu.set_text(tr("Homebrew 服务", "Homebrew Services"));
+        let _ = open_docker.set_text(tr("打开 Docker 管理...", "Open Docker…"));
+        let _ = docker_submenu.set_text(tr("Docker 容器引擎", "Docker Engine"));
+        let _ = open_speed.set_text(tr("开始网络测速...", "Open Speed Test…"));
+        let _ = open_main.set_text(tr("打开主控制台", "Open Dashboard"));
+        let _ = open_settings.set_text(tr("设置…", "Settings…"));
+        let _ = quit_item.set_text(tr("退出 MyMacPulse", "Quit MyMacPulse"));
+    };
     let tray_icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
 
     TrayIconBuilder::with_id(MAIN_TRAY_ID)
@@ -181,7 +247,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
                     let handle = app.clone();
                     let is_running = app
                         .try_state::<Arc<TrayMenuState>>()
-                        .and_then(|s| s.docker_running.lock().ok().map(|v| *v))
+                        .and_then(|s| s.dev.lock().ok()?.as_ref().map(|d| d.running))
                         .unwrap_or(false);
                     let action = if is_running { "stop" } else { "start" }.to_string();
                     tauri::async_runtime::spawn(async move {
@@ -198,7 +264,10 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
         })
         .build(app)?;
 
-    Ok(Arc::new(TrayMenuState {
+    let state = Arc::new(TrayMenuState {
+        localize: Box::new(localize),
+        dev: Mutex::new(None),
+        quotas: Mutex::new(None),
         cpu_item,
         mem_item,
         gpu_item,
@@ -211,24 +280,29 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
         brew_submenu,
         docker_status_item,
         docker_toggle_item,
-        docker_running: Mutex::new(false),
-    }))
+    });
+    localize_menu(&state);
+    Ok(state)
 }
 
 pub fn update_tray_hardware(state: &TrayMenuState, snap: &SystemSnapshot) {
-    let cpu_txt = format!(
+    let cpu_txt = tr_format!(
         "CPU 处理器:  {:4.1}%   (P核 {:.0}% · E核 {:.0}%)",
-        snap.cpu.total_usage, snap.cpu.p_core_avg, snap.cpu.e_core_avg
+        "CPU:  {:4.1}%   (P-cores {:.0}% · E-cores {:.0}%)",
+        snap.cpu.total_usage,
+        snap.cpu.p_core_avg,
+        snap.cpu.e_core_avg
     );
     let _ = state.cpu_item.set_text(cpu_txt);
 
     let pressure = match snap.memory.pressure_level.as_str() {
-        "warn" => "偏高",
-        "critical" => "紧缺",
-        _ => "正常",
+        "warn" => tr("偏高", "High"),
+        "critical" => tr("紧缺", "Critical"),
+        _ => tr("正常", "Normal"),
     };
-    let mem_txt = format!(
+    let mem_txt = tr_format!(
         "统一内存:    {:4.1}%   ({} / {} · {})",
+        "Unified Memory:  {:4.1}%   ({} / {} · {})",
         snap.memory.usage_percent,
         format_bytes_human(snap.memory.used_bytes),
         format_bytes_human(snap.memory.total_bytes),
@@ -236,8 +310,9 @@ pub fn update_tray_hardware(state: &TrayMenuState, snap: &SystemSnapshot) {
     );
     let _ = state.mem_item.set_text(mem_txt);
 
-    let gpu_txt = format!(
+    let gpu_txt = tr_format!(
         "GPU 引擎:    {:4.0}%   (显存 {})",
+        "GPU:  {:4.0}%   (Memory {})",
         snap.gpu.device_utilization,
         format_bytes_human(snap.gpu.in_use_memory_bytes)
     );
@@ -248,18 +323,22 @@ pub fn update_tray_hardware(state: &TrayMenuState, snap: &SystemSnapshot) {
     let fan_str = if tp.fans.is_empty() {
         String::new()
     } else if max_fan < 50.0 {
-        " · 风扇静音".to_string()
+        tr(" · 风扇静音", " · Fans stopped").to_string()
     } else {
         format!(" · {:.0} RPM", max_fan)
     };
     let batt_str = if tp.has_battery {
-        format!(" · 电量 {}%", tp.charge_percent)
+        tr_format!(" · 电量 {}%", " · Battery {}%", tp.charge_percent)
     } else {
         String::new()
     };
-    let thermal_txt = format!(
+    let thermal_txt = tr_format!(
         "温度与功耗:  {:.1}°C{} · {:.1} W{}",
-        tp.soc_temp_avg_c, fan_str, tp.system_power_watts, batt_str
+        "Temperature and Power:  {:.1}°C{} · {:.1} W{}",
+        tp.soc_temp_avg_c,
+        fan_str,
+        tp.system_power_watts,
+        batt_str
     );
     let _ = state.thermal_item.set_text(thermal_txt);
 
@@ -270,16 +349,18 @@ pub fn update_tray_hardware(state: &TrayMenuState, snap: &SystemSnapshot) {
         .find(|v| v.mount_point == "/")
         .map(|v| format_bytes_human(v.available_bytes))
         .unwrap_or_else(|| "-".to_string());
-    let disk_txt = format!(
+    let disk_txt = tr_format!(
         "磁盘可用:    {}   (读 {} · 写 {})",
+        "Free Disk Space:  {}   (Read {} · Write {})",
         avail_str,
         format_speed_human(snap.disk.read_bytes_per_sec),
         format_speed_human(snap.disk.write_bytes_per_sec)
     );
     let _ = state.disk_item.set_text(disk_txt);
 
-    let net_txt = format!(
+    let net_txt = tr_format!(
         "实时网络 ({}):  ↓ {}  ·  ↑ {}",
+        "Network ({}):  ↓ {}  ·  ↑ {}",
         snap.network.interface_name,
         format_speed_human(snap.network.rx_bytes_per_sec),
         format_speed_human(snap.network.tx_bytes_per_sec)
@@ -298,132 +379,228 @@ pub async fn refresh_tray_dev_status(app: AppHandle, force_ai: bool) {
         crate::docker::get_docker_overview(),
     );
 
+    let status = DevStatus {
+        services: brew_ov.services,
+        engine: docker_ov.engine_name,
+        running: docker_ov.running,
+        running_count: docker_ov
+            .containers
+            .iter()
+            .filter(|c| c.state == "running")
+            .count(),
+        total: docker_ov.containers.len(),
+    };
+    // Keep each submenu rebuild together with respect to language changes.
+    let state = Arc::clone(&tray_state);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        render_dev(&handle, &state, &status);
+        *state.dev.lock().unwrap() = Some(status);
+    });
+
+    if let Some(ai_state) = app.try_state::<Arc<AiUsageState>>() {
+        if let Ok(q) = crate::ai_usage::get_ai_quotas(ai_state, force_ai).await {
+            let state = Arc::clone(&tray_state);
+            let _ = app.run_on_main_thread(move || {
+                render_quotas(&state, &q);
+                *state.quotas.lock().unwrap() = Some(q);
+            });
+        }
+    }
+}
+
+// Reuse the latest samples on a language change without launching any CLI commands.
+pub fn update_language(app: &AppHandle) {
+    let state = app.state::<Arc<TrayMenuState>>();
+    localize_menu(&state);
+    let dev = state.dev.lock().unwrap().clone();
+    let quotas = state.quotas.lock().unwrap().clone();
+    if let Some(status) = dev {
+        render_dev(app, &state, &status);
+    }
+    if let Some(q) = quotas {
+        render_quotas(&state, &q);
+    }
+    let metrics = app.state::<Arc<crate::metrics::MetricsState>>();
+    let latest = metrics
+        .history
+        .lock()
+        .ok()
+        .and_then(|history| history.back().cloned());
+    if let Some(snap) = latest {
+        update_tray_hardware(&state, &snap);
+    }
+}
+
+fn localize_menu(state: &TrayMenuState) {
+    (state.localize)();
+    if state.dev.lock().unwrap().is_none() {
+        let _ = state.docker_status_item.set_text(tr(
+            "Docker / OrbStack: 检测中...",
+            "Docker / OrbStack: Checking…",
+        ));
+        let _ = state
+            .docker_toggle_item
+            .set_text(tr("启动 / 停止容器引擎", "Start / Stop Engine"));
+    }
+    if state.quotas.lock().unwrap().is_none() {
+        let _ = state
+            .ai_agy_gemini_item
+            .set_text(tr("AGY Gemini: 正在同步...", "AGY Gemini: Syncing…"));
+        let _ = state.ai_gpt_item.set_text(tr(
+            "GPT Codex (Plus): 正在同步...",
+            "GPT Codex (Plus): Syncing…",
+        ));
+    }
+}
+
+fn render_dev(app: &AppHandle, tray_state: &TrayMenuState, status: &DevStatus) {
     // Update Brew Services submenu
     if let Ok(existing) = tray_state.brew_submenu.items() {
         for _ in 0..existing.len() {
             let _ = tray_state.brew_submenu.remove_at(0);
         }
     }
-    if brew_ov.services.is_empty() {
-        if let Ok(empty_item) =
-            MenuItem::with_id(&app, "brew_empty", "暂无托管服务", false, None::<&str>)
-        {
+    if status.services.is_empty() {
+        if let Ok(empty_item) = MenuItem::with_id(
+            app,
+            "brew_empty",
+            tr("暂无托管服务", "No managed services"),
+            false,
+            None::<&str>,
+        ) {
             let _ = tray_state.brew_submenu.append(&empty_item);
         }
     } else {
-        for svc in brew_ov.services.iter().take(12) {
+        for svc in status.services.iter().take(12) {
             let running = svc.status == "started";
             let dot = if running { "●" } else { "○" };
             let hint = if running {
-                "运行中 — 点击停止"
+                tr("运行中 — 点击停止", "Running — Click to stop")
             } else {
-                "已停止 — 点击启动"
+                tr("已停止 — 点击启动", "Stopped — Click to start")
             };
             let id = format!("brew_svc:{}:{}", svc.status, svc.name);
             let label = format!("{dot} {}  ({hint})", svc.name);
-            if let Ok(item) = MenuItem::with_id(&app, id, label, true, None::<&str>) {
+            if let Ok(item) = MenuItem::with_id(app, id, label, true, None::<&str>) {
                 let _ = tray_state.brew_submenu.append(&item);
             }
         }
     }
     if let (Ok(sep), Ok(open_brew)) = (
-        PredefinedMenuItem::separator(&app),
-        MenuItem::with_id(&app, "open_homebrew", "打开 Homebrew 管理...", true, None::<&str>),
+        PredefinedMenuItem::separator(app),
+        MenuItem::with_id(
+            app,
+            "open_homebrew",
+            tr("打开 Homebrew 管理...", "Open Homebrew…"),
+            true,
+            None::<&str>,
+        ),
     ) {
         let _ = tray_state.brew_submenu.append(&sep);
         let _ = tray_state.brew_submenu.append(&open_brew);
     }
 
     // Update Docker submenu
-    if let Ok(mut guard) = tray_state.docker_running.lock() {
-        *guard = docker_ov.running;
-    }
-    if docker_ov.running {
-        let running_cnt = docker_ov
-            .containers
-            .iter()
-            .filter(|c| c.state == "running")
-            .count();
-        let _ = tray_state.docker_status_item.set_text(format!(
+    if status.running {
+        let _ = tray_state.docker_status_item.set_text(tr_format!(
             "● {} 运行中 ({} / {} 容器)",
-            docker_ov.engine_name,
-            running_cnt,
-            docker_ov.containers.len()
+            "● {} running ({} / {} containers)",
+            status.engine,
+            status.running_count,
+            status.total
         ));
-        let _ = tray_state.docker_toggle_item.set_text("停止容器引擎");
+        let _ = tray_state
+            .docker_toggle_item
+            .set_text(tr("停止容器引擎", "Stop Engine"));
     } else {
         let _ = tray_state
             .docker_status_item
-            .set_text(format!("○ {}", docker_ov.engine_name));
-        let _ = tray_state.docker_toggle_item.set_text("启动容器引擎");
+            .set_text(format!("○ {}", status.engine));
+        let _ = tray_state
+            .docker_toggle_item
+            .set_text(tr("启动容器引擎", "Start Engine"));
+    }
+}
+
+fn render_quotas(tray_state: &TrayMenuState, q: &crate::ai_usage::AiQuotasResponse) {
+    if !q.agy.available || q.agy.groups.len() < 2 {
+        let _ = tray_state.ai_agy_other_item.set_text("AGY Claude/GPT: --");
+    }
+    if q.agy.available {
+        let suffix = if q.agy.source == "cache" {
+            tr("（缓存）", " (cached)")
+        } else {
+            ""
+        };
+        if let Some(g0) = q.agy.groups.first() {
+            let b5 = g0
+                .buckets
+                .iter()
+                .find(|b| b.window == "5h")
+                .map(|b| format!("{:.0}%", b.remaining_percent))
+                .unwrap_or_else(|| "-".to_string());
+            let bw = g0
+                .buckets
+                .iter()
+                .find(|b| b.window == "weekly")
+                .map(|b| format!("{:.0}%", b.remaining_percent))
+                .unwrap_or_else(|| "-".to_string());
+            let _ = tray_state.ai_agy_gemini_item.set_text(tr_format!(
+                "AGY Gemini:  5h {b5}  ·  周 {bw}{suffix}",
+                "AGY Gemini:  5h {b5}  ·  Weekly {bw}{suffix}"
+            ));
+        }
+        if let Some(g1) = q.agy.groups.get(1) {
+            let b5 = g1
+                .buckets
+                .iter()
+                .find(|b| b.window == "5h")
+                .map(|b| format!("{:.0}%", b.remaining_percent))
+                .unwrap_or_else(|| "-".to_string());
+            let bw = g1
+                .buckets
+                .iter()
+                .find(|b| b.window == "weekly")
+                .map(|b| format!("{:.0}%", b.remaining_percent))
+                .unwrap_or_else(|| "-".to_string());
+            let _ = tray_state.ai_agy_other_item.set_text(tr_format!(
+                "AGY Claude/GPT:  5h {b5}  ·  周 {bw}{suffix}",
+                "AGY Claude/GPT:  5h {b5}  ·  Weekly {bw}{suffix}"
+            ));
+        }
+    } else {
+        let _ = tray_state
+            .ai_agy_gemini_item
+            .set_text(tr("AGY 配额: 暂不可用", "AGY quota unavailable"));
     }
 
-    // 2. AI Quotas
-    if let Some(ai_state) = app.try_state::<Arc<AiUsageState>>() {
-        if let Ok(q) = crate::ai_usage::get_ai_quotas(ai_state, force_ai).await {
-            if q.agy.available {
-                let suffix = if q.agy.source == "cache" { "（缓存）" } else { "" };
-                if let Some(g0) = q.agy.groups.first() {
-                    let b5 = g0
-                        .buckets
-                        .iter()
-                        .find(|b| b.window == "5h")
-                        .map(|b| format!("{:.0}%", b.remaining_percent))
-                        .unwrap_or_else(|| "-".to_string());
-                    let bw = g0
-                        .buckets
-                        .iter()
-                        .find(|b| b.window == "weekly")
-                        .map(|b| format!("{:.0}%", b.remaining_percent))
-                        .unwrap_or_else(|| "-".to_string());
-                    let _ = tray_state
-                        .ai_agy_gemini_item
-                        .set_text(format!("AGY Gemini:  5h {b5}  ·  周 {bw}{suffix}"));
-                }
-                if let Some(g1) = q.agy.groups.get(1) {
-                    let b5 = g1
-                        .buckets
-                        .iter()
-                        .find(|b| b.window == "5h")
-                        .map(|b| format!("{:.0}%", b.remaining_percent))
-                        .unwrap_or_else(|| "-".to_string());
-                    let bw = g1
-                        .buckets
-                        .iter()
-                        .find(|b| b.window == "weekly")
-                        .map(|b| format!("{:.0}%", b.remaining_percent))
-                        .unwrap_or_else(|| "-".to_string());
-                    let _ = tray_state
-                        .ai_agy_other_item
-                        .set_text(format!("AGY Claude/GPT:  5h {b5}  ·  周 {bw}{suffix}"));
-                }
-            } else {
-                let _ = tray_state
-                    .ai_agy_gemini_item
-                    .set_text("AGY 配额: 暂不可用");
-            }
-
-            if q.gpt.available {
-                let suffix = if q.gpt.source == "cache" { "（缓存）" } else { "" };
-                let p5 = q
-                    .gpt
-                    .primary
-                    .as_ref()
-                    .map(|w| format!("{:.0}%", w.remaining_percent))
-                    .unwrap_or_else(|| "-".to_string());
-                let pw = q
-                    .gpt
-                    .secondary
-                    .as_ref()
-                    .map(|w| format!("{:.0}%", w.remaining_percent))
-                    .unwrap_or_else(|| "-".to_string());
-                let plan = q.gpt.plan_type.unwrap_or_else(|| "Codex".to_string());
-                let _ = tray_state
-                    .ai_gpt_item
-                    .set_text(format!("GPT ({plan}):  5h {p5}  ·  周 {pw}{suffix}"));
-            } else {
-                let _ = tray_state.ai_gpt_item.set_text("GPT Codex: 暂不可用");
-            }
-        }
+    if q.gpt.available {
+        let suffix = if q.gpt.source == "cache" {
+            tr("（缓存）", " (cached)")
+        } else {
+            ""
+        };
+        let p5 = q
+            .gpt
+            .primary
+            .as_ref()
+            .map(|w| format!("{:.0}%", w.remaining_percent))
+            .unwrap_or_else(|| "-".to_string());
+        let pw = q
+            .gpt
+            .secondary
+            .as_ref()
+            .map(|w| format!("{:.0}%", w.remaining_percent))
+            .unwrap_or_else(|| "-".to_string());
+        let plan = q.gpt.plan_type.as_deref().unwrap_or("Codex");
+        let _ = tray_state.ai_gpt_item.set_text(tr_format!(
+            "GPT ({plan}):  5h {p5}  ·  周 {pw}{suffix}",
+            "GPT ({plan}):  5h {p5}  ·  Weekly {pw}{suffix}"
+        ));
+    } else {
+        let _ = tray_state
+            .ai_gpt_item
+            .set_text(tr("GPT Codex: 暂不可用", "GPT Codex: Unavailable"));
     }
 }

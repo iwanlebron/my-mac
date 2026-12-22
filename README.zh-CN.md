@@ -26,7 +26,9 @@ bun install --frozen-lockfile
 bun run tauri dev
 ```
 
-应用界面目前使用简体中文。启动后打开「设置」，在「顶部菜单栏显示」中选择一个指标。想在关闭窗口后继续查看数据，可以把「关闭主窗口时」设为「退居菜单栏常驻」。
+默认跟随 macOS 的首选语言。中文系统显示简体中文，其他系统显示英文。在「设置 → 语言」（Settings → Language）中可选择「简体中文」「English」或「跟随系统」，切换后立即生效并自动保存。
+
+打开「设置」，在「顶部菜单栏显示」中选择一个指标。想在关闭窗口后继续查看数据，可以把「关闭主窗口时」设为「退居菜单栏常驻」。
 
 Homebrew、Docker 和 AI 命令行工具按需安装。只看硬件指标时可以跳过这些工具。
 
@@ -54,6 +56,7 @@ Homebrew、Docker 和 AI 命令行工具按需安装。只看硬件指标时可�
 | --- | --- |
 | `bun run tauri build` | 编译并打包桌面应用，默认输出到 `src-tauri/target/release/bundle/`。 |
 | `bun run build` | 运行 TypeScript 检查并构建前端。 |
+| `bun test` | 运行中英文文案和格式化测试。 |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | 运行 Rust 测试。部分测试依赖本机硬件和已有的 AI 会话记录，真实带宽测试默认跳过。 |
 
 只运行 `bun run dev` 会启动 Vite 页面。硬件采集、菜单栏和本机命令需要通过 `bun run tauri dev` 启动桌面应用。

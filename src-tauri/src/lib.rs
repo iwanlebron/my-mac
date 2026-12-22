@@ -3,6 +3,7 @@ mod brew;
 mod connectivity;
 mod docker;
 mod env_path;
+mod i18n;
 mod metrics;
 mod speedtest;
 mod tray;
@@ -15,8 +16,20 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuil
 use ai_usage::AiUsageState;
 use brew::BrewState;
 use docker::DockerState;
+use i18n::tr;
 use metrics::{format_tray_title, HardwareSampler, MetricsState};
 use speedtest::SpeedTestState;
+
+fn update_language(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.set_title(tr("MyMacPulse 设置", "MyMacPulse Settings"));
+    }
+    if let Some(item) = app.try_state::<MenuItem<tauri::Wry>>() {
+        let _ = item.set_text(tr("设置…", "Settings…"));
+    }
+    let _ = app.emit("app://language", i18n::get_locale());
+    tray::update_language(app);
+}
 
 pub fn open_or_focus_settings_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("settings") {
@@ -32,8 +45,8 @@ pub fn open_or_focus_settings_window(app: &AppHandle) {
         "settings",
         WebviewUrl::App("index.html?window=settings".into()),
     )
-    .title("MyMacPulse 设置")
-    .inner_size(480.0, 290.0)
+    .title(tr("MyMacPulse 设置", "MyMacPulse Settings"))
+    .inner_size(500.0, 310.0)
     .resizable(false)
     .minimizable(false)
     .maximizable(false)
@@ -88,7 +101,7 @@ fn open_main_window(app: AppHandle, tab: Option<String>) {
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err("仅支持 http/https 链接".to_string());
+        return Err(tr("仅支持 http/https 链接", "Only HTTP and HTTPS URLs are supported").to_string());
     }
     std::process::Command::new("/usr/bin/open")
         .arg(&url)
@@ -118,6 +131,7 @@ fn set_window_theme(app: AppHandle, theme: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let metrics_state = MetricsState::new();
+    i18n::apply(metrics_state.tray_config.lock().unwrap().language);
     let speedtest_state = SpeedTestState::new();
     let brew_state = BrewState::new();
     let docker_state = DockerState::new();
@@ -136,6 +150,7 @@ pub fn run() {
             open_external_url,
             quit_app,
             set_window_theme,
+            i18n::get_locale,
             metrics::get_metrics_history,
             metrics::get_tray_config,
             metrics::set_tray_config,
@@ -174,13 +189,14 @@ pub fn run() {
                             MenuItem::with_id(
                                 app,
                                 "app_open_settings",
-                                "设置…",
+                                tr("设置…", "Settings…"),
                                 true,
                                 Some("CmdOrCtrl+,"),
                             ),
                             PredefinedMenuItem::separator(app),
                         ) {
                             let _ = app_sub.insert_items(&[&settings_item, &sep], 2);
+                            app.manage(settings_item);
                         }
                     }
                 }

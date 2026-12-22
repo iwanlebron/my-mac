@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -23,6 +24,7 @@ import { TerminalDrawer } from "../components/TerminalDrawer";
 import { extractLocalhostPort } from "../utils/format";
 
 export const DockerView: React.FC = () => {
+  const { t, count } = useI18n();
   const [overview, setOverview] = useState<DockerOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [subTab, setSubTab] = useState<"containers" | "images" | "volumes">("containers");
@@ -31,7 +33,7 @@ export const DockerView: React.FC = () => {
   const [pullName, setPullName] = useState("");
   const [confirmDeepPrune, setConfirmDeepPrune] = useState(false);
 
-  const [logTitle, setLogTitle] = useState("Docker 日志");
+  const [logSource, setLogSource] = useState<{ type: "容器日志:" | "拉取镜像:"; name: string } | null>(null);
   const [logLines, setLogLines] = useState<{ text: string; stream?: string }[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -41,7 +43,7 @@ export const DockerView: React.FC = () => {
       const data = await invoke<DockerOverview>("get_docker_overview");
       setOverview(data);
     } catch (e) {
-      setToast(`获取 Docker 状态失败: ${e}`);
+      setToast(`${t("获取 Docker 状态失败:")} ${e}`);
     } finally {
       setLoading(false);
     }
@@ -73,7 +75,7 @@ export const DockerView: React.FC = () => {
       setToast(msg);
       setTimeout(loadOverview, 1500);
     } catch (e) {
-      setToast(`引擎操作失败: ${e}`);
+      setToast(`${t("引擎操作失败:")} ${e}`);
     } finally {
       setBusy(null);
     }
@@ -85,7 +87,7 @@ export const DockerView: React.FC = () => {
       await invoke("control_docker_container", { id, action });
       await loadOverview();
     } catch (e) {
-      setToast(`容器操作失败: ${e}`);
+      setToast(`${t("容器操作失败:")} ${e}`);
     } finally {
       setBusy(null);
     }
@@ -98,20 +100,20 @@ export const DockerView: React.FC = () => {
       setToast(msg);
       await loadOverview();
     } catch (e) {
-      setToast(`Compose 操作失败: ${e}`);
+      setToast(`${t("Compose 操作失败:")} ${e}`);
     } finally {
       setBusy(null);
     }
   };
 
   const handleOpenLogs = async (container: string) => {
-    setLogTitle(`容器日志: ${container}`);
-    setLogLines([{ text: `正在连接 ${container} 实时日志流...`, stream: "meta" }]);
+    setLogSource({ type: "容器日志:", name: container });
+    setLogLines([{ text: `${t("正在连接")} ${container} ${t("实时日志流...")}`, stream: "meta" }]);
     setDrawerOpen(true);
     try {
       await invoke("start_docker_logs", { container });
     } catch (e) {
-      setLogLines((prev) => [...prev, { text: `错误: ${e}`, stream: "stderr" }]);
+      setLogLines((prev) => [...prev, { text: `${t("错误:")} ${e}`, stream: "stderr" }]);
     }
   };
 
@@ -124,14 +126,14 @@ export const DockerView: React.FC = () => {
     e.preventDefault();
     if (!pullName.trim()) return;
     setBusy("pull");
-    setLogTitle(`拉取镜像: ${pullName.trim()}`);
+    setLogSource({ type: "拉取镜像:", name: pullName.trim() });
     setLogLines([{ text: `$ docker pull ${pullName.trim()}`, stream: "meta" }]);
     setDrawerOpen(true);
     try {
       await invoke("pull_docker_image", { image: pullName.trim() });
       setPullName("");
     } catch (err) {
-      setToast(`拉取失败: ${err}`);
+      setToast(`${t("拉取失败:")} ${err}`);
       setBusy(null);
     }
   };
@@ -141,10 +143,10 @@ export const DockerView: React.FC = () => {
     setConfirmDeepPrune(false);
     try {
       const out = await invoke<string>("prune_docker", { scope });
-      setToast(out ? `清理完成：${out.split("\n").pop()}` : "清理完成");
+      setToast(out ? `${t("清理完成：")}${out.split("\n").pop()}` : t("清理完成"));
       await loadOverview();
     } catch (e) {
-      setToast(`清理失败: ${e}`);
+      setToast(`${t("清理失败:")} ${e}`);
     } finally {
       setBusy(null);
     }
@@ -179,8 +181,8 @@ export const DockerView: React.FC = () => {
             </div>
             <div className="text-[11px] text-[var(--mac-text-secondary)] tabular-nums">
               {overview?.running
-                ? `运行中容器 ${runningCount} / ${overview.containers.length} · 镜像 ${overview.images.length} · 数据卷 ${overview.volumes.length}`
-                : "容器引擎当前未启动"}
+                ? `${t("运行中容器")} ${runningCount} / ${overview.containers.length} · ${t("镜像")} ${overview.images.length} · ${t("数据卷")} ${overview.volumes.length}`
+                : t("容器引擎当前未启动")}
             </div>
           </div>
         </div>
@@ -193,15 +195,15 @@ export const DockerView: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer"
               style={{ background: "var(--mac-red-soft)", color: "var(--mac-red)" }}
             >
-              <Power className="w-3.5 h-3.5" /> 停止引擎
+              <Power className="w-3.5 h-3.5" /> {t("停止引擎")}
             </button>
           ) : (
             <button onClick={() => handleEngine("start")} disabled={!!busy} className="mac-btn-primary">
-              <Play className="w-3.5 h-3.5 fill-current" /> 启动 {overview?.has_orbstack ? "OrbStack" : "Docker"}
+              <Play className="w-3.5 h-3.5 fill-current" /> {t("启动")} {overview?.has_orbstack ? "OrbStack" : "Docker"}
             </button>
           )}
           <button onClick={loadOverview} className="mac-btn-secondary">
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> 刷新
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> {t("刷新")}
           </button>
         </div>
       </div>
@@ -213,7 +215,7 @@ export const DockerView: React.FC = () => {
         >
           <span className="truncate">{toast}</span>
           <button onClick={() => setToast(null)} className="hover:underline shrink-0 ml-2 cursor-pointer">
-            关闭
+            {t("关闭")}
           </button>
         </div>
       )}
@@ -224,7 +226,7 @@ export const DockerView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--mac-text)]">
               <HardDrive className="w-4 h-4" style={{ color: "var(--mac-orange)" }} />
-              Docker 磁盘空间分析与安全瘦身
+              {t("Docker 磁盘空间分析与安全瘦身")}
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -232,14 +234,14 @@ export const DockerView: React.FC = () => {
                 disabled={!!busy}
                 className="mac-btn-primary"
               >
-                <Sparkles className="w-3.5 h-3.5" /> 清理构建缓存
+                <Sparkles className="w-3.5 h-3.5" /> {t("清理构建缓存")}
               </button>
               <button
                 onClick={() => handlePrune("unused_containers_images")}
                 disabled={!!busy}
                 className="mac-btn-secondary"
               >
-                清理悬空镜像/停用容器
+                {t("清理悬空镜像/停用容器")}
               </button>
               <button
                 onClick={() => setConfirmDeepPrune(true)}
@@ -247,7 +249,7 @@ export const DockerView: React.FC = () => {
                 className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer"
                 style={{ background: "var(--mac-red-soft)", color: "var(--mac-red)" }}
               >
-                深度清理
+                {t("深度清理")}
               </button>
             </div>
           </div>
@@ -257,11 +259,11 @@ export const DockerView: React.FC = () => {
               <div key={df.kind} className="mac-subcard p-3">
                 <div className="flex items-center justify-between text-[11px] text-[var(--mac-text-secondary)]">
                   <span>{df.kind}</span>
-                  <span className="tabular-nums">{df.total_count} 项</span>
+                  <span className="tabular-nums">{count(df.total_count, "项")}</span>
                 </div>
                 <div className="mt-1 text-base font-semibold text-[var(--mac-text)] tabular-nums">{df.size}</div>
                 <div className="mt-0.5 text-[11px] font-medium tabular-nums" style={{ color: "var(--mac-orange)" }}>
-                  可回收 {df.reclaimable}
+                  {t("可回收")} {df.reclaimable}
                 </div>
               </div>
             ))}
@@ -273,18 +275,18 @@ export const DockerView: React.FC = () => {
               style={{ background: "var(--mac-red-soft)", color: "var(--mac-red)" }}
             >
               <span>
-                深度清理将删除所有未运行容器、未被容器使用的镜像及构建缓存（保留数据卷 Volumes 以防误删数据库）。确认继续？
+                {t("深度清理将删除所有未运行容器、未被容器使用的镜像及构建缓存（保留数据卷 Volumes 以防误删数据库）。确认继续？")}
               </span>
               <div className="flex items-center gap-2 shrink-0 ml-3">
                 <button onClick={() => setConfirmDeepPrune(false)} className="mac-btn-secondary py-1">
-                  取消
+                  {t("取消")}
                 </button>
                 <button
                   onClick={() => handlePrune("system_deep")}
                   className="px-2.5 py-1 rounded-lg text-white font-medium cursor-pointer"
                   style={{ background: "var(--mac-red-bar)" }}
                 >
-                  确认深度清理
+                  {t("确认深度清理")}
                 </button>
               </div>
             </div>
@@ -302,7 +304,7 @@ export const DockerView: React.FC = () => {
                 subTab === "containers" ? "mac-segment-btn-active" : ""
               }`}
             >
-              <Box className="w-3.5 h-3.5" /> 容器 & Compose ({overview.containers.length})
+              <Box className="w-3.5 h-3.5" /> {t("容器 & Compose")} ({overview.containers.length})
             </button>
             <button
               onClick={() => setSubTab("images")}
@@ -310,7 +312,7 @@ export const DockerView: React.FC = () => {
                 subTab === "images" ? "mac-segment-btn-active" : ""
               }`}
             >
-              <Layers className="w-3.5 h-3.5" /> 镜像 ({overview.images.length})
+              <Layers className="w-3.5 h-3.5" /> {t("镜像")} ({overview.images.length})
             </button>
             <button
               onClick={() => setSubTab("volumes")}
@@ -318,7 +320,7 @@ export const DockerView: React.FC = () => {
                 subTab === "volumes" ? "mac-segment-btn-active" : ""
               }`}
             >
-              <Database className="w-3.5 h-3.5" /> 数据卷 ({overview.volumes.length})
+              <Database className="w-3.5 h-3.5" /> {t("数据卷")} ({overview.volumes.length})
             </button>
           </div>
 
@@ -326,7 +328,7 @@ export const DockerView: React.FC = () => {
             <div className="space-y-3">
               {overview.compose_projects.length > 0 && (
                 <div className="mac-card p-4 space-y-2">
-                  <div className="text-xs font-semibold text-[var(--mac-text-secondary)]">Compose 项目栈</div>
+                  <div className="text-xs font-semibold text-[var(--mac-text-secondary)]">{t("Compose 项目栈")}</div>
                   {overview.compose_projects.map((p) => (
                     <div
                       key={p.name}
@@ -338,17 +340,17 @@ export const DockerView: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-1.5">
                         <button onClick={() => handleCompose(p.name, "start")} className="mac-btn-primary py-1 px-2 text-[11px]">
-                          启动
+                          {t("启动")}
                         </button>
                         <button onClick={() => handleCompose(p.name, "restart")} className="mac-btn-secondary py-1 px-2 text-[11px]">
-                          重启
+                          {t("重启")}
                         </button>
                         <button
                           onClick={() => handleCompose(p.name, "stop")}
                           className="px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
                           style={{ background: "var(--mac-red-soft)", color: "var(--mac-red)" }}
                         >
-                          停止
+                          {t("停止")}
                         </button>
                       </div>
                     </div>
@@ -358,7 +360,7 @@ export const DockerView: React.FC = () => {
 
               <div className="mac-card divide-y divide-[var(--mac-divider)] overflow-hidden">
                 {overview.containers.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-[var(--mac-text-tertiary)]">当前没有本地容器</div>
+                  <div className="p-8 text-center text-xs text-[var(--mac-text-tertiary)]">{t("当前没有本地容器")}</div>
                 ) : (
                   overview.containers.map((c) => {
                     const isUp = c.state === "running";
@@ -406,7 +408,7 @@ export const DockerView: React.FC = () => {
                               onClick={() => handleContainer(c.id, "start")}
                               disabled={!!busy}
                               className="mac-btn-primary p-1.5"
-                              title="启动"
+                              title={t("启动")}
                             >
                               <Play className="w-3.5 h-3.5 fill-current" />
                             </button>
@@ -415,7 +417,7 @@ export const DockerView: React.FC = () => {
                               <button
                                 onClick={() => invoke("open_docker_shell", { container: c.name })}
                                 className="mac-btn-secondary p-1.5"
-                                title="在终端进入容器 Shell"
+                                title={t("在终端进入容器 Shell")}
                               >
                                 <Terminal className="w-3.5 h-3.5" />
                               </button>
@@ -423,7 +425,7 @@ export const DockerView: React.FC = () => {
                                 onClick={() => handleContainer(c.id, "restart")}
                                 disabled={!!busy}
                                 className="mac-btn-secondary p-1.5"
-                                title="重启"
+                                title={t("重启")}
                               >
                                 <RotateCw className="w-3.5 h-3.5" />
                               </button>
@@ -432,7 +434,7 @@ export const DockerView: React.FC = () => {
                                 disabled={!!busy}
                                 className="p-1.5 rounded-lg cursor-pointer"
                                 style={{ background: "var(--mac-orange-soft)", color: "var(--mac-orange)" }}
-                                title="停止"
+                                title={t("停止")}
                               >
                                 <Square className="w-3.5 h-3.5 fill-current" />
                               </button>
@@ -441,7 +443,7 @@ export const DockerView: React.FC = () => {
                           <button
                             onClick={() => handleOpenLogs(c.name)}
                             className="p-1.5 rounded-lg hover:bg-[var(--mac-hover)] text-[var(--mac-text-secondary)] cursor-pointer"
-                            title="实时日志"
+                            title={t("实时日志")}
                           >
                             <ScrollText className="w-3.5 h-3.5" />
                           </button>
@@ -449,7 +451,7 @@ export const DockerView: React.FC = () => {
                             onClick={() => handleContainer(c.id, isUp ? "remove_force" : "remove")}
                             disabled={!!busy}
                             className="p-1.5 rounded-lg hover:bg-[var(--mac-red-soft)] text-[var(--mac-text-secondary)] hover:text-[var(--mac-red)] cursor-pointer"
-                            title="删除容器"
+                            title={t("删除容器")}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -469,17 +471,17 @@ export const DockerView: React.FC = () => {
                   type="text"
                   value={pullName}
                   onChange={(e) => setPullName(e.target.value)}
-                  placeholder="拉取新镜像，例如 redis:7-alpine、postgres:16..."
+                  placeholder={t("拉取新镜像，例如 redis:7-alpine、postgres:16...")}
                   className="mac-input flex-1 px-3 py-2"
                 />
                 <button type="submit" disabled={!!busy} className="mac-btn-primary px-4">
-                  <Download className="w-3.5 h-3.5" /> 拉取镜像
+                  <Download className="w-3.5 h-3.5" /> {t("拉取镜像")}
                 </button>
               </form>
 
               <div className="mac-card divide-y divide-[var(--mac-divider)] overflow-hidden">
                 {overview.images.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-[var(--mac-text-tertiary)]">暂无本地镜像</div>
+                  <div className="p-8 text-center text-xs text-[var(--mac-text-tertiary)]">{t("暂无本地镜像")}</div>
                 ) : (
                   overview.images.map((img, i) => (
                     <div key={`${img.id}-${img.tag}-${i}`} className="flex items-center justify-between px-4 py-2.5 text-xs hover:bg-[var(--mac-hover)]">
@@ -507,11 +509,11 @@ export const DockerView: React.FC = () => {
                               });
                               loadOverview();
                             } catch (e) {
-                              setToast(`删除镜像失败: ${e}`);
+                              setToast(`${t("删除镜像失败:")} ${e}`);
                             }
                           }}
                           className="p-1.5 rounded-lg hover:bg-[var(--mac-red-soft)] text-[var(--mac-text-secondary)] hover:text-[var(--mac-red)] cursor-pointer"
-                          title="删除镜像"
+                          title={t("删除镜像")}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -526,7 +528,7 @@ export const DockerView: React.FC = () => {
           {subTab === "volumes" && (
             <div className="mac-card divide-y divide-[var(--mac-divider)] overflow-hidden">
               {overview.volumes.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[var(--mac-text-tertiary)]">暂无本地数据卷</div>
+                <div className="p-8 text-center text-xs text-[var(--mac-text-tertiary)]">{t("暂无本地数据卷")}</div>
               ) : (
                 overview.volumes.map((v) => (
                   <div key={v.name} className="flex items-center justify-between px-4 py-2.5 text-xs hover:bg-[var(--mac-hover)]">
@@ -542,11 +544,11 @@ export const DockerView: React.FC = () => {
                           await invoke("remove_docker_volume", { name: v.name });
                           loadOverview();
                         } catch (e) {
-                          setToast(`删除卷失败: ${e}`);
+                          setToast(`${t("删除卷失败:")} ${e}`);
                         }
                       }}
                       className="p-1.5 rounded-lg hover:bg-[var(--mac-red-soft)] text-[var(--mac-text-secondary)] hover:text-[var(--mac-red)] cursor-pointer"
-                      title="删除卷"
+                      title={t("删除卷")}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -559,7 +561,7 @@ export const DockerView: React.FC = () => {
       )}
 
       <TerminalDrawer
-        title={logTitle}
+        title={logSource ? `${t(logSource.type)} ${logSource.name}` : t("Docker 日志")}
         lines={logLines}
         open={drawerOpen}
         onClose={handleCloseDrawer}

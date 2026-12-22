@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Bot, Clock, Link2, RefreshCw, Sparkles, Zap } from "lucide-react";
@@ -8,19 +9,25 @@ import {
   formatTokens,
 } from "../utils/format";
 
-function quotaStatus(quota: AiQuotasResponse[keyof AiQuotasResponse], loading: boolean, label: string) {
+function QuotaStatus({ quota, loading, label }: {
+  quota: AiQuotasResponse[keyof AiQuotasResponse];
+  loading: boolean;
+  label: string;
+}) {
+  const { t, locale } = useI18n();
   if (!quota?.available || (!loading && quota.source !== "cache")) return label;
-  const time = new Date(quota.fetched_at_ms).toLocaleString("zh-CN", {
+  const time = new Date(quota.fetched_at_ms).toLocaleString(locale, {
     month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
   });
   return (
     <span style={{ color: "var(--mac-orange)" }} title={quota.error ?? undefined}>
-      {loading ? "刷新中 · " : quota.error ? "刷新失败 · " : ""}缓存于 {time}
+      {loading ? t("刷新中 ·") + " " : quota.error ? t("刷新失败 ·") + " " : ""}{t("缓存于")} {time}
     </span>
   );
 }
 
 export const AiUsageView: React.FC = () => {
+  const { t, locale, count } = useI18n();
   const [quotas, setQuotas] = useState<AiQuotasResponse | null>(null);
   const [analytics, setAnalytics] = useState<AiTokenAnalytics | null>(null);
   const [loadingQuotas, setLoadingQuotas] = useState(true);
@@ -34,7 +41,7 @@ export const AiUsageView: React.FC = () => {
       const q = await invoke<AiQuotasResponse>("get_ai_quotas", { forceRefresh: force });
       setQuotas(q);
     } catch (e) {
-      setToast(`拉取 AI 配额失败: ${e}`);
+      setToast(`${t("拉取 AI 配额失败:")} ${e}`);
     } finally {
       setLoadingQuotas(false);
     }
@@ -46,7 +53,7 @@ export const AiUsageView: React.FC = () => {
       const a = await invoke<AiTokenAnalytics>("get_ai_token_analytics");
       setAnalytics(a);
     } catch (e) {
-      setToast(`读取本地 Token 统计失败: ${e}`);
+      setToast(`${t("读取本地 Token 统计失败:")} ${e}`);
     } finally {
       setLoadingAnalytics(false);
     }
@@ -71,7 +78,7 @@ export const AiUsageView: React.FC = () => {
       setToast(msg);
       loadQuotas(true);
     } catch (e) {
-      setToast(`创建软链失败: ${e}`);
+      setToast(`${t("创建软链失败:")} ${e}`);
     }
   };
 
@@ -107,9 +114,9 @@ export const AiUsageView: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-[14px] font-semibold text-[var(--mac-text)]">AI 配额与用量</h2>
+          <h2 className="text-[14px] font-semibold text-[var(--mac-text)]">{t("AI 配额与用量")}</h2>
           <p className="text-xs text-[var(--mac-text-secondary)]">
-            官方剩余额度 (AGY + GPT/Codex) 与本地全量会话 Token 统计
+            {t("官方剩余额度 (AGY + GPT/Codex) 与本地全量会话 Token 统计")}
           </p>
         </div>
         <button
@@ -121,7 +128,7 @@ export const AiUsageView: React.FC = () => {
           className="mac-btn-secondary"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loadingQuotas ? "animate-spin" : ""}`} />
-          {loadingQuotas ? "正在同步实时配额..." : "立即刷新配额"}
+          {loadingQuotas ? t("正在同步实时配额...") : t("立即刷新配额")}
         </button>
       </div>
 
@@ -132,7 +139,7 @@ export const AiUsageView: React.FC = () => {
         >
           <span>{toast}</span>
           <button onClick={() => setToast(null)} className="hover:underline cursor-pointer">
-            关闭
+            {t("关闭")}
           </button>
         </div>
       )}
@@ -152,7 +159,7 @@ export const AiUsageView: React.FC = () => {
               <div>
                 <div className="text-[13px] font-semibold text-[var(--mac-text)]">AGY (Google Antigravity)</div>
                 <div className="text-[11px] text-[var(--mac-text-secondary)]">
-                  {quotaStatus(quotas?.agy ?? null, loadingQuotas, "官方 CLI 剩余配额")}
+                  <QuotaStatus quota={quotas?.agy ?? null} loading={loadingQuotas} label={t("官方 CLI 剩余配额")} />
                 </div>
               </div>
             </div>
@@ -161,14 +168,14 @@ export const AiUsageView: React.FC = () => {
                 className="text-[10px] px-2 py-0.5 rounded-full font-medium"
                 style={{ background: "var(--mac-green-soft)", color: "var(--mac-green)" }}
               >
-                在线实时
+                {t("在线实时")}
               </span>
             )}
           </div>
 
           {loadingQuotas && !quotas?.agy ? (
             <div className="py-8 text-center text-xs text-[var(--mac-text-secondary)]">
-              正在通过 agy usage 拉取实时额度 (约 10s)...
+              {t("正在通过 agy usage 拉取实时额度 (约 10s)...")}
             </div>
           ) : quotas?.agy?.available ? (
             <div className="space-y-3.5">
@@ -179,7 +186,7 @@ export const AiUsageView: React.FC = () => {
                     <div key={b.id} className="mac-subcard p-2.5">
                       <div className="flex items-center justify-between text-xs mb-1">
                         <span className="text-[var(--mac-text-secondary)]">
-                          {b.window === "5h" ? "5 小时窗口剩余" : "每周限额剩余"}
+                          {b.window === "5h" ? t("5 小时窗口剩余") : t("每周限额剩余")}
                         </span>
                         <span className="font-semibold tabular-nums text-[var(--mac-text)]">
                           {b.remaining_percent.toFixed(1)}%
@@ -193,7 +200,7 @@ export const AiUsageView: React.FC = () => {
                       </div>
                       <div className="mt-1 flex items-center gap-1 text-[10px] text-[var(--mac-text-tertiary)]">
                         <Clock className="w-3 h-3" />
-                        <span>{formatCountdownFromIso(b.reset_time)}</span>
+                        <span>{formatCountdownFromIso(locale, b.reset_time)}</span>
                       </div>
                     </div>
                   ))}
@@ -202,7 +209,7 @@ export const AiUsageView: React.FC = () => {
             </div>
           ) : (
             <div className="py-6 text-xs" style={{ color: "var(--mac-red)" }}>
-              {quotas?.agy?.error ?? "暂无 AGY 配额数据"}
+              {quotas?.agy?.error ?? t("暂无 AGY 配额数据")}
             </div>
           )}
         </div>
@@ -221,7 +228,7 @@ export const AiUsageView: React.FC = () => {
                 <div>
                   <div className="text-[13px] font-semibold text-[var(--mac-text)]">GPT / OpenAI Codex</div>
                   <div className="text-[11px] text-[var(--mac-text-secondary)]">
-                    {quotaStatus(quotas?.gpt ?? null, loadingQuotas, "codex-cli 官方 JSON-RPC 配额")}
+                    <QuotaStatus quota={quotas?.gpt ?? null} loading={loadingQuotas} label={t("codex-cli 官方 JSON-RPC 配额")} />
                   </div>
                 </div>
               </div>
@@ -237,7 +244,7 @@ export const AiUsageView: React.FC = () => {
 
             {loadingQuotas && !quotas?.gpt ? (
               <div className="py-8 text-center text-xs text-[var(--mac-text-secondary)]">
-                正在查询 Codex 实时配额...
+                {t("正在查询 Codex 实时配额...")}
               </div>
             ) : quotas?.gpt?.available ? (
               <div className="space-y-3">
@@ -245,7 +252,7 @@ export const AiUsageView: React.FC = () => {
                   <div className="mac-subcard p-3">
                     <div className="flex items-center justify-between text-xs mb-1.5">
                       <span className="text-[var(--mac-text-secondary)]">
-                        {Math.round(quotas.gpt.primary.window_minutes / 60)} 小时窗口剩余
+                        {Math.round(quotas.gpt.primary.window_minutes / 60)}{locale === "zh-CN" && " "}{t("小时窗口剩余")}
                       </span>
                       <span className="font-semibold tabular-nums text-[var(--mac-text)]">
                         {quotas.gpt.primary.remaining_percent.toFixed(1)}%
@@ -262,9 +269,9 @@ export const AiUsageView: React.FC = () => {
                     </div>
                     <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--mac-text-tertiary)]">
                       <span className="flex items-center gap-1">
-                        <Clock className="w-3 h-3" /> {formatCountdownFromEpoch(quotas.gpt.primary.resets_at_epoch)}
+                        <Clock className="w-3 h-3" /> {formatCountdownFromEpoch(locale, quotas.gpt.primary.resets_at_epoch)}
                       </span>
-                      <span>已用 {quotas.gpt.primary.used_percent.toFixed(0)}%</span>
+                      <span>{t("已用")} {quotas.gpt.primary.used_percent.toFixed(0)}%</span>
                     </div>
                   </div>
                 )}
@@ -272,7 +279,7 @@ export const AiUsageView: React.FC = () => {
                 {quotas.gpt.secondary && (
                   <div className="mac-subcard p-3">
                     <div className="flex items-center justify-between text-xs mb-1.5">
-                      <span className="text-[var(--mac-text-secondary)]">7 天周限额剩余</span>
+                      <span className="text-[var(--mac-text-secondary)]">{t("7 天周限额剩余")}</span>
                       <span className="font-semibold tabular-nums text-[var(--mac-text)]">
                         {quotas.gpt.secondary.remaining_percent.toFixed(1)}%
                       </span>
@@ -288,15 +295,15 @@ export const AiUsageView: React.FC = () => {
                     </div>
                     <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--mac-text-tertiary)]">
                       <span className="flex items-center gap-1">
-                        <Clock className="w-3 h-3" /> {formatCountdownFromEpoch(quotas.gpt.secondary.resets_at_epoch)}
+                        <Clock className="w-3 h-3" /> {formatCountdownFromEpoch(locale, quotas.gpt.secondary.resets_at_epoch)}
                       </span>
-                      <span>已用 {quotas.gpt.secondary.used_percent.toFixed(0)}%</span>
+                      <span>{t("已用")} {quotas.gpt.secondary.used_percent.toFixed(0)}%</span>
                     </div>
                   </div>
                 )}
 
                 <div className="flex items-center justify-between text-xs text-[var(--mac-text-secondary)] px-1 pt-1">
-                  <span>额外 Credits 余额</span>
+                  <span>{t("额外 Credits 余额")}</span>
                   <span className="tabular-nums font-medium text-[var(--mac-text)]">
                     {quotas.gpt.credits_balance ?? "0"}
                   </span>
@@ -304,16 +311,16 @@ export const AiUsageView: React.FC = () => {
               </div>
             ) : (
               <div className="py-6 text-xs" style={{ color: "var(--mac-red)" }}>
-                {quotas?.gpt?.error ?? "未检测到 Codex 配额"}
+                {quotas?.gpt?.error ?? t("未检测到 Codex 配额")}
               </div>
             )}
           </div>
 
           {quotas?.gpt && !quotas.gpt.codex_in_path && quotas.gpt.codex_binary_path && (
             <div className="mt-3 pt-3 border-t border-[var(--mac-divider)] flex items-center justify-between gap-2 text-[11px]">
-              <span className="text-[var(--mac-text-secondary)]">检测到内置 codex-cli 未加入终端 PATH</span>
+              <span className="text-[var(--mac-text-secondary)]">{t("检测到内置 codex-cli 未加入终端 PATH")}</span>
               <button onClick={handleLinkCodex} className="mac-btn-secondary py-1 px-2 text-[11px] shrink-0">
-                <Link2 className="w-3 h-3" /> 软链到 ~/.local/bin
+                <Link2 className="w-3 h-3" /> {t("软链到 ~/.local/bin")}
               </button>
             </div>
           )}
@@ -325,14 +332,14 @@ export const AiUsageView: React.FC = () => {
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
             <Zap className="w-4 h-4" style={{ color: "var(--mac-orange)" }} />
-            <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">本地 Token 消耗统计</h3>
+            <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("本地 Token 消耗统计")}</h3>
           </div>
           <div className="mac-segmented">
             {[
-              { id: "today", label: "今日" },
-              { id: "7d", label: "近 7 天" },
-              { id: "30d", label: "近 30 天" },
-              { id: "all", label: "全部历史" },
+              { id: "today", label: t("今日") },
+              { id: "7d", label: t("近 7 天") },
+              { id: "30d", label: t("近 30 天") },
+              { id: "all", label: t("全部历史") },
             ].map((p) => (
               <button
                 key={p.id}
@@ -347,44 +354,44 @@ export const AiUsageView: React.FC = () => {
 
         {loadingAnalytics && !analytics ? (
           <div className="py-6 text-center text-xs text-[var(--mac-text-secondary)]">
-            正在聚合本地 AGY 与 Codex 历史日志...
+            {t("正在聚合本地 AGY 与 Codex 历史日志...")}
           </div>
         ) : (
           <div className="grid grid-cols-4 gap-3">
             <div className="mac-subcard p-3">
-              <div className="text-[11px] text-[var(--mac-text-secondary)]">AGY 总 Token</div>
+              <div className="text-[11px] text-[var(--mac-text-secondary)]">{t("AGY 总 Token")}</div>
               <div className="mt-1 text-xl font-semibold tabular-nums" style={{ color: "var(--mac-accent)" }}>
-                {formatTokens(agyBucket?.total_tokens ?? 0)}
+                {formatTokens(locale, agyBucket?.total_tokens ?? 0)}
               </div>
               <div className="text-[10px] text-[var(--mac-text-tertiary)] tabular-nums">
-                {agyBucket?.session_count ?? 0} 个会话 · 输出 {formatTokens(agyBucket?.output_tokens ?? 0)}
+                {count(agyBucket?.session_count ?? 0, "个会话")} · {t("输出")} {formatTokens(locale, agyBucket?.output_tokens ?? 0)}
               </div>
             </div>
             <div className="mac-subcard p-3">
-              <div className="text-[11px] text-[var(--mac-text-secondary)]">AGY 缓存命中率</div>
+              <div className="text-[11px] text-[var(--mac-text-secondary)]">{t("AGY 缓存命中率")}</div>
               <div className="mt-1 text-xl font-semibold tabular-nums" style={{ color: "var(--mac-green)" }}>
                 {(analytics?.agy_cache_hit_rate ?? 0).toFixed(1)}%
               </div>
               <div className="text-[10px] text-[var(--mac-text-tertiary)] tabular-nums">
-                命中 {formatTokens(agyBucket?.cache_read_tokens ?? 0)} Tokens
+                {t("命中")} {formatTokens(locale, agyBucket?.cache_read_tokens ?? 0)} {locale === "en" ? "tokens" : "Tokens"}
               </div>
             </div>
             <div className="mac-subcard p-3">
-              <div className="text-[11px] text-[var(--mac-text-secondary)]">GPT / Codex 总 Token</div>
+              <div className="text-[11px] text-[var(--mac-text-secondary)]">{t("GPT / Codex 总 Token")}</div>
               <div className="mt-1 text-xl font-semibold tabular-nums" style={{ color: "var(--mac-purple)" }}>
-                {formatTokens(gptBucket?.total_tokens ?? 0)}
+                {formatTokens(locale, gptBucket?.total_tokens ?? 0)}
               </div>
               <div className="text-[10px] text-[var(--mac-text-tertiary)] tabular-nums">
-                {gptBucket?.session_count ?? 0} 个线程
+                {count(gptBucket?.session_count ?? 0, "个线程")}
               </div>
             </div>
             <div className="mac-subcard p-3">
-              <div className="text-[11px] text-[var(--mac-text-secondary)]">双平台合计</div>
+              <div className="text-[11px] text-[var(--mac-text-secondary)]">{t("双平台合计")}</div>
               <div className="mt-1 text-xl font-semibold text-[var(--mac-text)] tabular-nums">
-                {formatTokens((agyBucket?.total_tokens ?? 0) + (gptBucket?.total_tokens ?? 0))}
+                {formatTokens(locale, (agyBucket?.total_tokens ?? 0) + (gptBucket?.total_tokens ?? 0))}
               </div>
               <div className="text-[10px] text-[var(--mac-text-tertiary)] tabular-nums">
-                共 {(agyBucket?.session_count ?? 0) + (gptBucket?.session_count ?? 0)} 条本地会话
+                {t("共")} {count((agyBucket?.session_count ?? 0) + (gptBucket?.session_count ?? 0), "条本地会话")}
               </div>
             </div>
           </div>
@@ -393,7 +400,7 @@ export const AiUsageView: React.FC = () => {
 
       {/* Model Breakdown */}
       <div className="mac-card p-4">
-        <h4 className="text-xs font-semibold text-[var(--mac-text)] mb-3">各模型 Token 消耗排行</h4>
+        <h4 className="text-xs font-semibold text-[var(--mac-text)] mb-3">{t("各模型 Token 消耗排行")}</h4>
         <div className="grid grid-cols-2 gap-x-6 gap-y-3 max-h-64 overflow-y-auto pr-1">
           {(analytics?.model_breakdown ?? []).slice(0, 12).map((m) => {
             const maxTok = Math.max(1, analytics?.model_breakdown[0]?.total_tokens ?? 1);
@@ -416,7 +423,7 @@ export const AiUsageView: React.FC = () => {
                     <span className="text-[var(--mac-text)] truncate">{m.model}</span>
                   </div>
                   <span className="tabular-nums text-[var(--mac-text-secondary)] font-medium shrink-0 ml-2">
-                    {formatTokens(m.total_tokens)}
+                    {formatTokens(locale, m.total_tokens)}
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--mac-track)" }}>

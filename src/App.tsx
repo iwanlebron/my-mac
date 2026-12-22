@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -20,6 +21,7 @@ import { SettingsView } from "./views/SettingsView";
 type TabId = "hardware" | "network" | "homebrew" | "docker" | "ai";
 
 const MainLayout: React.FC = () => {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<TabId>("hardware");
   const [history, setHistory] = useState<SystemSnapshot[]>([]);
 
@@ -56,24 +58,24 @@ const MainLayout: React.FC = () => {
     items: Array<{ id: TabId; label: string; icon: React.ReactNode; iconColor: string }>;
   }> = [
     {
-      title: "系统监控",
+      title: t("系统监控"),
       items: [
         {
           id: "hardware",
-          label: "硬件概览",
+          label: t("硬件概览"),
           icon: <Activity className="w-4 h-4" />,
           iconColor: "text-[var(--mac-green-bar)]",
         },
         {
           id: "network",
-          label: "网络与测速",
+          label: t("网络与测速"),
           icon: <Gauge className="w-4 h-4" />,
           iconColor: "text-[var(--mac-accent)]",
         },
       ],
     },
     {
-      title: "开发工具",
+      title: t("开发工具"),
       items: [
         {
           id: "homebrew",
@@ -90,11 +92,11 @@ const MainLayout: React.FC = () => {
       ],
     },
     {
-      title: "AI 工具",
+      title: t("AI 工具"),
       items: [
         {
           id: "ai",
-          label: "AI 配额与用量",
+          label: t("AI 配额与用量"),
           icon: <Bot className="w-4 h-4" />,
           iconColor: "text-[var(--mac-purple-bar)]",
         },
@@ -154,7 +156,7 @@ const MainLayout: React.FC = () => {
             className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-[var(--mac-text-secondary)] hover:text-[var(--mac-text)] hover:bg-[var(--mac-hover)] transition cursor-pointer"
           >
             <Settings className="w-4 h-4" />
-            <span>设置</span>
+            <span>{t("设置")}</span>
           </button>
         </div>
       </aside>

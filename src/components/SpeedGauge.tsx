@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import React from "react";
 import type { SpeedTestProgress } from "../types";
 
@@ -7,6 +8,7 @@ interface SpeedGaugeProps {
 }
 
 export const SpeedGauge: React.FC<SpeedGaugeProps> = ({ mbps, phase }) => {
+  const { t } = useI18n();
   const norm = mbps == null || mbps <= 0 ? 0 : Math.min(1, Math.log10(mbps + 1) / Math.log10(1001));
   const r = 84;
   const cx = 110;
@@ -19,11 +21,11 @@ export const SpeedGauge: React.FC<SpeedGaugeProps> = ({ mbps, phase }) => {
 
   const phaseColor = phase === "running" ? "var(--mac-accent)" : "var(--mac-green-bar)";
   const phaseLabel = {
-    idle: "就绪",
-    running: mbps == null ? "准备中…" : "实时下载",
-    done: "测速完成 · 下载",
-    cancelled: "已停止",
-    error: "测速失败",
+    idle: t("就绪"),
+    running: mbps == null ? t("准备中…") : t("实时下载"),
+    done: t("测速完成 · 下载"),
+    cancelled: t("已停止"),
+    error: t("测速失败"),
   };
 
   return (

@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import React, { useEffect, useRef } from "react";
 import { Terminal, Trash2, X } from "lucide-react";
 
@@ -16,6 +17,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   onClose,
   onClear,
 }) => {
+  const { t, count } = useI18n();
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -38,20 +40,20 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
         <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
           <Terminal className="w-3.5 h-3.5 text-[#0a84ff]" />
           <span>{title}</span>
-          <span className="text-zinc-500">({lines.length} 行)</span>
+          <span className="text-zinc-500">({count(lines.length, "行")})</span>
         </div>
         <div className="flex items-center gap-1">
           <button
             onClick={onClear}
             className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-200 cursor-pointer"
-            title="清空日志"
+            title={t("清空日志")}
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={onClose}
             className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-200 cursor-pointer"
-            title="收起控制台"
+            title={t("收起控制台")}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -59,7 +61,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
       </div>
       <div className="flex-1 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed select-text">
         {lines.length === 0 ? (
-          <div className="text-zinc-500">等待输出...</div>
+          <div className="text-zinc-500">{t("等待输出...")}</div>
         ) : (
           lines.map((l, idx) => (
             <div

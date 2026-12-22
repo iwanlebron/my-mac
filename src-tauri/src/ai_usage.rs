@@ -1,3 +1,4 @@
+use crate::i18n::{tr, tr_format};
 use crate::env_path::{command_with_env, home_dir, resolve_binary};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -287,7 +288,7 @@ async fn fetch_agy_quota() -> AgyQuotaSnapshot {
         error: Some(error),
     };
     let Some(agy_bin) = find_agy() else {
-        return failed("未找到 agy CLI (~/.local/bin/agy)".into());
+        return failed(tr("未找到 agy CLI (~/.local/bin/agy)", "agy CLI not found (~/.local/bin/agy)").into());
     };
 
     let mut cmd = command_with_env(&agy_bin);
@@ -297,13 +298,13 @@ async fn fetch_agy_quota() -> AgyQuotaSnapshot {
         Ok(Ok(o)) => {
             let stderr = String::from_utf8_lossy(&o.stderr);
             return failed(if stderr.trim().is_empty() {
-                format!("agy usage 执行失败 ({})", o.status)
+                tr_format!("agy usage 执行失败 ({})", "agy usage failed ({})", o.status)
             } else {
                 stderr.trim().to_string()
             });
         }
-        Ok(Err(e)) => return failed(format!("执行 agy usage 失败: {e}")),
-        Err(_) => return failed("agy usage 查询超时 (25s)".into()),
+        Ok(Err(e)) => return failed(tr_format!("执行 agy usage 失败: {e}", "Could not run agy usage: {e}")),
+        Err(_) => return failed(tr("agy usage 查询超时 (25s)", "agy usage timed out (25s)").into()),
     };
 
     let stdout_str = String::from_utf8_lossy(&out.stdout);
@@ -314,7 +315,7 @@ async fn fetch_agy_quota() -> AgyQuotaSnapshot {
 
     let root: serde_json::Value = match serde_json::from_str(json_slice) {
         Ok(v) => v,
-        Err(e) => return failed(format!("解析 agy usage JSON 失败: {e}")),
+        Err(e) => return failed(tr_format!("解析 agy usage JSON 失败: {e}", "Could not parse agy usage JSON: {e}")),
     };
 
     let mut groups = Vec::new();
@@ -381,7 +382,7 @@ async fn fetch_agy_quota() -> AgyQuotaSnapshot {
     }
 
     if !groups.iter().any(|group| !group.buckets.is_empty()) {
-        return failed("agy usage 未返回配额数据".into());
+        return failed(tr("agy usage 未返回配额数据", "agy usage returned no quota data").into());
     }
     AgyQuotaSnapshot {
         source: "live_cli".into(),
@@ -400,15 +401,15 @@ async fn fetch_gpt_quota_rpc(codex_bin: &Path) -> Result<GptQuotaSnapshot, Strin
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
 
-    let mut child = cmd.spawn().map_err(|e| format!("启动 codex app-server 失败: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| tr_format!("启动 codex app-server 失败: {e}", "Could not start codex app-server: {e}"))?;
     let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| "无法打开 codex stdin".to_string())?;
+        .ok_or_else(|| tr("无法打开 codex stdin", "Could not open codex stdin").to_string())?;
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| "无法打开 codex stdout".to_string())?;
+        .ok_or_else(|| tr("无法打开 codex stdout", "Could not open codex stdout").to_string())?;
 
     let payload = concat!(
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"mymac-pulse","version":"0.1.0"}}}"#,
@@ -421,7 +422,7 @@ async fn fetch_gpt_quota_rpc(codex_bin: &Path) -> Result<GptQuotaSnapshot, Strin
     stdin
         .write_all(payload.as_bytes())
         .await
-        .map_err(|e| format!("写入 JSON-RPC 失败: {e}"))?;
+        .map_err(|e| tr_format!("写入 JSON-RPC 失败: {e}", "Could not write JSON-RPC request: {e}"))?;
     let _ = stdin.flush().await;
 
     let mut lines = TokioBufReader::new(stdout).lines();
@@ -437,19 +438,19 @@ async fn fetch_gpt_quota_rpc(codex_bin: &Path) -> Result<GptQuotaSnapshot, Strin
                 break;
             }
         }
-        Err("未收到 account/rateLimits/read 响应".to_string())
+        Err(tr("未收到 account/rateLimits/read 响应", "No response to account/rateLimits/read").to_string())
     })
     .await
-    .map_err(|_| "codex app-server 配额查询超时".to_string())??;
+    .map_err(|_| tr("codex app-server 配额查询超时", "codex app-server quota request timed out").to_string())??;
 
     let _ = child.kill().await;
 
     let result = rpc_val
         .get("result")
-        .ok_or_else(|| "RPC 响应缺少 result 字段".to_string())?;
+        .ok_or_else(|| tr("RPC 响应缺少 result 字段", "Missing result in RPC response").to_string())?;
     let rl = result
         .get("rateLimits")
-        .ok_or_else(|| "RPC 响应缺少 rateLimits 字段".to_string())?;
+        .ok_or_else(|| tr("RPC 响应缺少 rateLimits 字段", "Missing rateLimits in RPC response").to_string())?;
 
     let parse_win = |obj: Option<&serde_json::Value>| -> Option<GptQuotaWindow> {
         let o = obj?;
@@ -475,7 +476,7 @@ async fn fetch_gpt_quota_rpc(codex_bin: &Path) -> Result<GptQuotaSnapshot, Strin
         .and_then(|v| v.as_str())
         .map(str::to_owned);
     if primary.is_none() && secondary.is_none() && credits_balance.is_none() {
-        return Err("Codex 未返回配额数据".into());
+        return Err(tr("Codex 未返回配额数据", "Codex returned no quota data").into());
     }
 
     Ok(GptQuotaSnapshot {
@@ -517,7 +518,7 @@ async fn fetch_gpt_quota() -> GptQuotaSnapshot {
         codex_in_path: is_codex_in_standard_path(),
         codex_binary_path: codex_bin.map(|p| p.to_string_lossy().into_owned()),
         fetched_at_ms: now_ms(),
-        error: Some("无法从 codex-cli 拉取实时配额，请确认已登录 ChatGPT / Codex".to_string()),
+        error: Some(tr("无法从 codex-cli 拉取实时配额，请确认已登录 ChatGPT / Codex", "Could not fetch quotas from codex-cli. Check that you are signed in to ChatGPT or Codex.").to_string()),
     }
 }
 
@@ -731,7 +732,7 @@ fn collect_local_analytics(cache_mutex: &Mutex<HashMap<PathBuf, CachedTranscript
             sessions.push(SessionUsageItem {
                 provider: "AGY".to_string(),
                 id: parsed.conv_id.clone(),
-                title: format!("AGY 会话 {}", &parsed.conv_id[..parsed.conv_id.len().min(8)]),
+                title: tr_format!("AGY 会话 {}", "AGY session {}", &parsed.conv_id[..parsed.conv_id.len().min(8)]),
                 model: parsed.primary_model.clone(),
                 total_tokens: conv_total,
                 updated_at_ms: parsed.last_ts_ms,
@@ -814,7 +815,7 @@ fn collect_local_analytics(cache_mutex: &Mutex<HashMap<PathBuf, CachedTranscript
                             provider: "GPT".to_string(),
                             id,
                             title: if title.is_empty() {
-                                "Codex 会话".to_string()
+                                tr("Codex 会话", "Codex session").to_string()
                             } else {
                                 title
                             },
@@ -890,16 +891,16 @@ pub async fn get_ai_token_analytics(
 
 #[tauri::command]
 pub fn link_codex_cli_to_path() -> Result<String, String> {
-    let src = find_codex().ok_or_else(|| "未检测到本机 codex 二进制文件".to_string())?;
+    let src = find_codex().ok_or_else(|| tr("未检测到本机 codex 二进制文件", "Codex binary not found").to_string())?;
     let target_dir = home_dir().join(".local/bin");
     std::fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
     let dst = target_dir.join("codex");
     if dst.exists() || dst.symlink_metadata().is_ok() {
-        return Ok(format!("{} 已存在", dst.display()));
+        return Ok(tr_format!("{} 已存在", "{} already exists", dst.display()));
     }
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&src, &dst).map_err(|e| format!("创建软链失败: {e}"))?;
-    Ok(format!("已创建软链: {} -> {}", dst.display(), src.display()))
+    std::os::unix::fs::symlink(&src, &dst).map_err(|e| tr_format!("创建软链失败: {e}", "Could not create symlink: {e}"))?;
+    Ok(tr_format!("已创建软链: {} -> {}", "Created symlink: {} -> {}", dst.display(), src.display()))
 }
 
 #[cfg(test)]

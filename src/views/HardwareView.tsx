@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import React from "react";
 import { Activity, BatteryCharging, Cpu, Fan, HardDrive, MemoryStick, Monitor, Thermometer, Zap } from "lucide-react";
 import { SystemSnapshot } from "../types";
@@ -9,12 +10,13 @@ interface HardwareViewProps {
 }
 
 export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
+  const { t, locale } = useI18n();
   const latest = history[history.length - 1];
 
   if (!latest) {
     return (
       <div className="flex h-full items-center justify-center text-[var(--mac-text-secondary)] text-sm">
-        正在采集 Apple Silicon 硬件指标...
+        {t("正在采集 Apple Silicon 硬件指标...")}
       </div>
     );
   }
@@ -54,25 +56,25 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
       {/* Top macOS System Information Strip */}
       <div className="grid grid-cols-4 gap-3">
         <div className="mac-card px-4 py-3">
-          <div className="text-[11px] font-medium text-[var(--mac-text-secondary)]">处理器芯片</div>
+          <div className="text-[11px] font-medium text-[var(--mac-text-secondary)]">{t("处理器芯片")}</div>
           <div className="mt-0.5 text-[14px] font-semibold text-[var(--mac-text)] truncate">
             {latest.cpu.brand}
           </div>
           <div className="text-[11px] text-[var(--mac-text-tertiary)] tabular-nums">
-            {pCoresCount} 性能核 + {eCoresCount} 能效核
+            {pCoresCount} {t("性能核")} + {eCoresCount} {t("能效核")}
           </div>
         </div>
         <div className="mac-card px-4 py-3">
-          <div className="text-[11px] font-medium text-[var(--mac-text-secondary)]">系统负载 (1 / 5 / 15m)</div>
+          <div className="text-[11px] font-medium text-[var(--mac-text-secondary)]">{t("系统负载 (1 / 5 / 15m)")}</div>
           <div className="mt-0.5 text-[14px] font-semibold text-[var(--mac-text)] tabular-nums">
             {latest.cpu.load_avg.map((v) => v.toFixed(2)).join(" · ")}
           </div>
           <div className="text-[11px] text-[var(--mac-text-tertiary)]">
-            已运行 {formatUptime(latest.cpu.uptime_secs)}
+            {t("已运行")} {formatUptime(latest.cpu.uptime_secs, locale)}
           </div>
         </div>
         <div className="mac-card px-4 py-3">
-          <div className="text-[11px] font-medium text-[var(--mac-text-secondary)]">网络接口 / 局域网 IP</div>
+          <div className="text-[11px] font-medium text-[var(--mac-text-secondary)]">{t("网络接口 / 局域网 IP")}</div>
           <div className="mt-0.5 text-[14px] font-semibold text-[var(--mac-text)] tabular-nums">
             {latest.network.local_ipv4}
           </div>
@@ -81,12 +83,12 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
           </div>
         </div>
         <div className="mac-card px-4 py-3">
-          <div className="text-[11px] font-medium text-[var(--mac-text-secondary)]">图形处理器</div>
+          <div className="text-[11px] font-medium text-[var(--mac-text-secondary)]">{t("图形处理器")}</div>
           <div className="mt-0.5 text-[14px] font-semibold text-[var(--mac-text)] truncate">
             {latest.gpu.model}
           </div>
           <div className="text-[11px] text-[var(--mac-text-tertiary)] tabular-nums">
-            活跃显存 {formatBytes(latest.gpu.in_use_memory_bytes)}
+            {t("活跃显存")} {formatBytes(latest.gpu.in_use_memory_bytes)}
           </div>
         </div>
       </div>
@@ -104,9 +106,9 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                 <Cpu className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">CPU 处理器</h2>
+                <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("CPU 处理器")}</h2>
                 <p className="text-[11px] text-[var(--mac-text-secondary)] tabular-nums">
-                  性能核均值 {latest.cpu.p_core_avg.toFixed(0)}% · 能效核均值 {latest.cpu.e_core_avg.toFixed(0)}%
+                  {t("性能核均值")} {latest.cpu.p_core_avg.toFixed(0)}% · {t("能效核均值")} {latest.cpu.e_core_avg.toFixed(0)}%
                 </p>
               </div>
             </div>
@@ -122,19 +124,19 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
 
           <div className="mt-3 pt-3 border-t border-[var(--mac-divider)]">
             <div className="flex items-center justify-between text-[11px] text-[var(--mac-text-secondary)] mb-2">
-              <span>各核心实时负载</span>
+              <span>{t("各核心实时负载")}</span>
               {hasSplit && (
                 <div className="flex items-center gap-3">
                   <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full" style={{ background: "var(--mac-accent)" }} /> 能效核 (E)
+                    <span className="w-2 h-2 rounded-full" style={{ background: "var(--mac-accent)" }} /> {t("能效核 (E)")}
                   </span>
                   <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full" style={{ background: "var(--mac-green-bar)" }} /> 性能核 (P)
+                    <span className="w-2 h-2 rounded-full" style={{ background: "var(--mac-green-bar)" }} /> {t("性能核 (P)")}
                   </span>
                 </div>
               )}
             </div>
-            <div className="grid grid-cols-7 gap-1.5">
+            <div className="grid grid-cols-7 max-[1110px]:grid-cols-5 gap-1.5">
               {latest.cpu.per_core_usage.map((val, idx) => {
                 const isE = hasSplit && idx < eCoresCount;
                 const label = hasSplit ? (isE ? `E${idx + 1}` : `P${idx - eCoresCount + 1}`) : `C${idx + 1}`;
@@ -166,7 +168,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
         {/* Memory Card */}
         <div className="col-span-5 mac-card p-4 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-1 mb-3">
               <div className="flex items-center gap-2.5">
                 <div
                   className="p-1.5 rounded-lg"
@@ -175,7 +177,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                   <MemoryStick className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">统一内存</h2>
+                  <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("统一内存")}</h2>
                   <p className="text-[11px] text-[var(--mac-text-secondary)] tabular-nums">
                     {formatBytes(mem.used_bytes)} / {formatBytes(mem.total_bytes)}
                   </p>
@@ -183,7 +185,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
               </div>
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 text-[10px] font-medium rounded-full" style={pressureStyle}>
-                  {mem.pressure_level === "normal" ? "压力正常" : mem.pressure_level === "warn" ? "压力偏高" : "压力紧缺"}
+                  {mem.pressure_level === "normal" ? t("压力正常") : mem.pressure_level === "warn" ? t("压力偏高") : t("压力紧缺")}
                 </span>
                 <span
                   className="text-xl font-semibold tabular-nums"
@@ -205,28 +207,28 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                 <div
                   style={{ width: `${appPct}%`, background: "var(--mac-accent)" }}
                   className="h-full transition-all duration-300"
-                  title="App 内存"
+                  title={t("App 内存")}
                 />
                 <div
                   style={{ width: `${wiredPct}%`, background: "var(--mac-orange-bar)" }}
                   className="h-full transition-all duration-300"
-                  title="联动内存"
+                  title={t("联动内存")}
                 />
                 <div
                   style={{ width: `${compPct}%`, background: "var(--mac-purple-bar)" }}
                   className="h-full transition-all duration-300"
-                  title="已压缩"
+                  title={t("已压缩")}
                 />
                 <div
                   style={{ width: `${cachedPct}%`, background: "var(--mac-text-tertiary)" }}
                   className="h-full opacity-55 transition-all duration-300"
-                  title="缓存文件"
+                  title={t("缓存文件")}
                 />
               </div>
-              <div className="mt-3 grid grid-cols-2 gap-y-2 gap-x-3 text-xs">
+              <div className="mt-3 grid grid-cols-2 gap-y-2 gap-x-3 text-xs [&>div]:gap-1 [&>div]:flex-wrap [&>div]:max-[1240px]:flex-col [&>div]:max-[1240px]:items-start [&>div>span]:whitespace-nowrap">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-[var(--mac-text-secondary)]">
-                    <span className="w-2 h-2 rounded-full" style={{ background: "var(--mac-accent)" }} /> App 内存
+                    <span className="w-2 h-2 rounded-full" style={{ background: "var(--mac-accent)" }} /> {t("App 内存")}
                   </span>
                   <span className="font-medium text-[var(--mac-text)] tabular-nums">
                     {formatBytes(mem.app_bytes)}
@@ -234,7 +236,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-[var(--mac-text-secondary)]">
-                    <span className="w-2 h-2 rounded-full" style={{ background: "var(--mac-orange-bar)" }} /> 联动
+                    <span className="w-2 h-2 rounded-full" style={{ background: "var(--mac-orange-bar)" }} /> {t("联动")}
                   </span>
                   <span className="font-medium text-[var(--mac-text)] tabular-nums">
                     {formatBytes(mem.wired_bytes)}
@@ -242,7 +244,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-[var(--mac-text-secondary)]">
-                    <span className="w-2 h-2 rounded-full" style={{ background: "var(--mac-purple-bar)" }} /> 已压缩
+                    <span className="w-2 h-2 rounded-full" style={{ background: "var(--mac-purple-bar)" }} /> {t("已压缩")}
                   </span>
                   <span className="font-medium text-[var(--mac-text)] tabular-nums">
                     {formatBytes(mem.compressed_bytes)}
@@ -250,7 +252,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-[var(--mac-text-secondary)]">
-                    <span className="w-2 h-2 rounded-full opacity-60" style={{ background: "var(--mac-text-tertiary)" }} /> 缓存文件
+                    <span className="w-2 h-2 rounded-full opacity-60" style={{ background: "var(--mac-text-tertiary)" }} /> {t("缓存文件")}
                   </span>
                   <span className="font-medium text-[var(--mac-text)] tabular-nums">
                     {formatBytes(mem.cached_bytes)}
@@ -261,7 +263,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
           </div>
 
           <div className="mt-3 pt-2.5 border-t border-[var(--mac-divider)] flex items-center justify-between text-xs text-[var(--mac-text-secondary)]">
-            <span>Swap 交换空间</span>
+            <span>{t("Swap 交换空间")}</span>
             <span className="tabular-nums font-medium text-[var(--mac-text)]">
               {formatBytes(mem.swap_used_bytes)} / {formatBytes(mem.swap_total_bytes)}
             </span>
@@ -279,7 +281,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                 <Monitor className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">GPU 图形引擎</h2>
+                <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("GPU 图形引擎")}</h2>
                 <p className="text-[11px] text-[var(--mac-text-secondary)]">{latest.gpu.model}</p>
               </div>
             </div>
@@ -295,8 +297,8 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
 
           <div className="mt-3 space-y-2.5 text-xs">
             {[
-              { label: "渲染器 (Renderer)", val: latest.gpu.renderer_utilization, color: "var(--mac-purple-bar)" },
-              { label: "分块器 (Tiler)", val: latest.gpu.tiler_utilization, color: "var(--mac-accent)" },
+              { label: t("渲染器 (Renderer)"), val: latest.gpu.renderer_utilization, color: "var(--mac-purple-bar)" },
+              { label: t("分块器 (Tiler)"), val: latest.gpu.tiler_utilization, color: "var(--mac-accent)" },
             ].map((item) => (
               <div key={item.label}>
                 <div className="flex justify-between text-[var(--mac-text-secondary)] mb-1">
@@ -309,7 +311,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
               </div>
             ))}
             <div className="pt-2 border-t border-[var(--mac-divider)] flex justify-between text-[var(--mac-text-secondary)]">
-              <span>GPU 活跃 / 已分配显存</span>
+              <span>{t("GPU 活跃 / 已分配显存")}</span>
               <span className="tabular-nums font-medium text-[var(--mac-text)]">
                 {formatBytes(latest.gpu.in_use_memory_bytes)} / {formatBytes(latest.gpu.alloc_memory_bytes)}
               </span>
@@ -328,13 +330,13 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                 <HardDrive className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">磁盘存储与实时 I/O</h2>
-                <p className="text-[11px] text-[var(--mac-text-secondary)]">APFS 容器去重 · 实时吞吐速率</p>
+                <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("磁盘存储与实时 I/O")}</h2>
+                <p className="text-[11px] text-[var(--mac-text-secondary)]">{t("APFS 容器去重 · 实时吞吐速率")}</p>
               </div>
             </div>
-            <div className="flex items-center gap-4 text-xs font-medium tabular-nums">
-              <span style={{ color: "var(--mac-green)" }}>读 {formatSpeed(latest.disk.read_bytes_per_sec)}</span>
-              <span style={{ color: "var(--mac-orange)" }}>写 {formatSpeed(latest.disk.write_bytes_per_sec)}</span>
+            <div className="flex flex-wrap justify-end gap-x-4 text-xs font-medium tabular-nums whitespace-nowrap">
+              <span style={{ color: "var(--mac-green)" }}>{t("读")} {formatSpeed(latest.disk.read_bytes_per_sec)}</span>
+              <span style={{ color: "var(--mac-orange)" }}>{t("写")} {formatSpeed(latest.disk.write_bytes_per_sec)}</span>
             </div>
           </div>
 
@@ -357,7 +359,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                     </span>
                   </div>
                   <span className="tabular-nums text-[var(--mac-text-secondary)]">
-                    可用 <strong className="text-[var(--mac-text)]">{formatBytes(vol.available_bytes)}</strong> / {formatBytes(vol.total_bytes)}
+                    {t("可用")} <strong className="text-[var(--mac-text)]">{formatBytes(vol.available_bytes)}</strong> / {formatBytes(vol.total_bytes)}
                   </span>
                 </div>
                 <div className="h-2 rounded-full overflow-hidden" style={{ background: "var(--mac-track)" }}>
@@ -407,10 +409,10 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                   <Thermometer className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">芯片温度、风扇与实时功耗</h2>
+                  <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("芯片温度、风扇与实时功耗")}</h2>
                   <p className="text-[11px] text-[var(--mac-text-secondary)] tabular-nums">
-                    SoC 热点峰值 {tp.soc_temp_max_c.toFixed(1)}°C · 整机功耗 {tp.system_power_watts.toFixed(1)} W
-                    {tp.adapter_input_watts > 0.5 ? ` · 输入 ${tp.adapter_input_watts.toFixed(1)} W` : ""}
+                    {t("SoC 热点峰值")} {tp.soc_temp_max_c.toFixed(1)}°C · {t("整机功耗")} {tp.system_power_watts.toFixed(1)} W
+                    {tp.adapter_input_watts > 0.5 ? ` · ${t("输入")} ${tp.adapter_input_watts.toFixed(1)} W` : ""}
                   </p>
                 </div>
               </div>
@@ -442,10 +444,10 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                       <div className="flex items-center justify-between mb-1.5">
                         <span className="flex items-center gap-1.5 text-[var(--mac-text-secondary)]">
                           <Fan className={`w-3.5 h-3.5 ${fan.rpm >= 100 ? "animate-spin" : ""}`} />
-                          风扇 #{fan.id}
+                          {t("风扇 #")}{fan.id}
                         </span>
                         <span className="font-medium tabular-nums text-[var(--mac-text)]">
-                          {fan.rpm < 50 ? "静音停转" : `${Math.round(fan.rpm)} RPM`}
+                          {fan.rpm < 50 ? t("静音停转") : `${Math.round(fan.rpm)} RPM`}
                         </span>
                       </div>
                       <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--mac-track)" }}>
@@ -459,7 +461,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                 })
               ) : (
                 <div className="col-span-2 mac-subcard px-3 py-2 text-xs text-[var(--mac-text-secondary)]">
-                  无风扇静音散热机型
+                  {t("无风扇静音散热机型")}
                 </div>
               )}
             </div>
@@ -478,13 +480,13 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                       <BatteryCharging className="w-4 h-4" />
                     </div>
                     <div>
-                      <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">电池健康与供电</h2>
+                      <h2 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("电池健康与供电")}</h2>
                       <p className="text-[11px] text-[var(--mac-text-secondary)]">
                         {tp.is_charging
-                          ? "正在充电"
+                          ? t("正在充电")
                           : tp.external_connected
-                            ? "外接电源供电"
-                            : "电池独立供电"}
+                            ? t("外接电源供电")
+                            : t("电池独立供电")}
                       </p>
                     </div>
                   </div>
@@ -495,7 +497,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
 
                 <div className="grid grid-cols-2 gap-2.5 text-xs">
                   <div className="mac-subcard p-2.5">
-                    <div className="text-[10px] text-[var(--mac-text-secondary)]">电池最大容量 (健康度)</div>
+                    <div className="text-[10px] text-[var(--mac-text-secondary)]">{t("电池最大容量 (健康度)")}</div>
                     <div className="mt-0.5 text-base font-semibold text-[var(--mac-text)] tabular-nums">
                       {tp.health_percent != null ? `${tp.health_percent}%` : "-"}
                       <span className="ml-1.5 text-[10px] font-normal text-[var(--mac-text-tertiary)]">
@@ -504,19 +506,19 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
                     </div>
                   </div>
                   <div className="mac-subcard p-2.5">
-                    <div className="text-[10px] text-[var(--mac-text-secondary)]">电池循环次数</div>
+                    <div className="text-[10px] text-[var(--mac-text-secondary)]">{t("电池循环次数")}</div>
                     <div className="mt-0.5 text-base font-semibold text-[var(--mac-text)] tabular-nums">
-                      {tp.cycle_count} 次
+                      {tp.cycle_count}{locale === "zh-CN" && " 次"}
                     </div>
                   </div>
                   <div className="mac-subcard p-2.5">
-                    <div className="text-[10px] text-[var(--mac-text-secondary)]">电池温度</div>
+                    <div className="text-[10px] text-[var(--mac-text-secondary)]">{t("电池温度")}</div>
                     <div className="mt-0.5 text-sm font-semibold text-[var(--mac-text)] tabular-nums">
                       {tp.battery_temp_c != null ? `${tp.battery_temp_c.toFixed(1)}°C` : "-"}
                     </div>
                   </div>
                   <div className="mac-subcard p-2.5">
-                    <div className="text-[10px] text-[var(--mac-text-secondary)]">整机实时功耗</div>
+                    <div className="text-[10px] text-[var(--mac-text-secondary)]">{t("整机实时功耗")}</div>
                     <div className="mt-0.5 text-sm font-semibold tabular-nums flex items-center gap-1" style={{ color: "var(--mac-orange)" }}>
                       <Zap className="w-3.5 h-3.5" /> {tp.system_power_watts.toFixed(1)} W
                     </div>
@@ -525,10 +527,10 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
               </div>
 
               <div className="mt-3 pt-2.5 border-t border-[var(--mac-divider)] flex items-center justify-between text-[11px] text-[var(--mac-text-secondary)]">
-                <span className="truncate">{tp.adapter_name ?? "未连接电源适配器"}</span>
+                <span className="truncate">{tp.adapter_name ?? t("未连接电源适配器")}</span>
                 {tp.adapter_watts != null && (
                   <span className="tabular-nums font-medium text-[var(--mac-text)] shrink-0 ml-2">
-                    握手 {tp.adapter_watts}W
+                    {t("握手")} {tp.adapter_watts}W
                   </span>
                 )}
               </div>
@@ -541,7 +543,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({ history }) => {
       <div className="mac-card p-4">
         <div className="flex items-center gap-2 mb-3">
           <Activity className="w-4 h-4" style={{ color: "var(--mac-accent)" }} />
-          <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">活跃高负载进程 (Top 6)</h3>
+          <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("活跃高负载进程 (Top 6)")}</h3>
         </div>
         <div className="grid grid-cols-2 gap-2">
           {latest.cpu.top_processes.map((proc) => (

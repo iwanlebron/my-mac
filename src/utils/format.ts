@@ -1,3 +1,5 @@
+import type { Locale } from "../types";
+
 export function formatBytes(bytes: number, decimals = 1): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -18,8 +20,13 @@ export function formatSpeed(bytesPerSec: number): string {
   return `${bytesPerSec.toFixed(0)} B/s`;
 }
 
-export function formatTokens(n: number): string {
+const compactEnglish = new Intl.NumberFormat("en", {
+  notation: "compact", maximumSignificantDigits: 4,
+});
+
+export function formatTokens(locale: Locale, n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "0";
+  if (locale === "en") return compactEnglish.format(n);
   // 先保留四位有效数字，再按舍入后的数量选择单位。
   const count = Number(n.toPrecision(4));
   if (count >= 1_000_000_000_000) return `${count / 1_000_000_000_000}万亿`;
@@ -30,36 +37,36 @@ export function formatTokens(n: number): string {
   return String(Math.round(n));
 }
 
-export function formatUptime(secs: number): string {
+export function formatUptime(secs: number, locale: Locale): string {
   const days = Math.floor(secs / 86400);
   const hours = Math.floor((secs % 86400) / 3600);
   const mins = Math.floor((secs % 3600) / 60);
+  if (locale === "en") {
+    if (days > 0) return `${days}d ${hours}h`;
+    if (hours > 0) return `${hours}h ${mins}m`;
+    return `${mins}m`;
+  }
   if (days > 0) return `${days}天 ${hours}小时`;
   if (hours > 0) return `${hours}小时 ${mins}分`;
   return `${mins}分钟`;
 }
 
-export function formatCountdownFromIso(iso: string | null | undefined): string {
-  if (!iso) return "满额可用";
+export function formatCountdownFromIso(locale: Locale, iso: string | null | undefined): string {
+  if (!iso) return locale === "en" ? "Full quota available" : "满额可用";
   const target = Date.parse(iso);
   if (Number.isNaN(target)) return iso;
-  return formatCountdownMs(target - Date.now());
+  return formatCountdownMs(locale, target - Date.now());
 }
 
-export function formatCountdownFromEpoch(epochSec: number | null | undefined): string {
+export function formatCountdownFromEpoch(locale: Locale, epochSec: number | null | undefined): string {
   if (!epochSec) return "-";
-  return formatCountdownMs(epochSec * 1000 - Date.now());
+  return formatCountdownMs(locale, epochSec * 1000 - Date.now());
 }
 
-function formatCountdownMs(diffMs: number): string {
-  if (diffMs <= 0) return "即将/已重置";
-  const totalMins = Math.floor(diffMs / 60000);
-  const days = Math.floor(totalMins / 1440);
-  const hours = Math.floor((totalMins % 1440) / 60);
-  const mins = totalMins % 60;
-  if (days > 0) return `${days}天 ${hours}小时后重置`;
-  if (hours > 0) return `${hours}小时 ${mins}分后重置`;
-  return `${mins}分钟后重置`;
+function formatCountdownMs(locale: Locale, diffMs: number): string {
+  if (diffMs <= 0) return locale === "en" ? "Reset due" : "即将/已重置";
+  const duration = formatUptime(diffMs / 1000, locale);
+  return locale === "en" ? `Resets in ${duration}` : `${duration}后重置`;
 }
 
 export function extractLocalhostPort(ports: string): number | null {

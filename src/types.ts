@@ -103,7 +103,10 @@ export interface SystemSnapshot {
   thermal_power: ThermalPowerMetrics;
 }
 
+export type Locale = "zh-CN" | "en";
+
 export interface TrayDisplayConfig {
+  language: "system" | Locale;
   mode: "icon_only" | "net" | "cpu" | "mem" | "gpu" | "temp" | string;
   close_to_tray: boolean;
 }

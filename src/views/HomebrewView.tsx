@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import React, { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -25,6 +26,7 @@ import { TerminalDrawer } from "../components/TerminalDrawer";
 import { formatBytes } from "../utils/format";
 
 export const HomebrewView: React.FC = () => {
+  const { t, count } = useI18n();
   const [overview, setOverview] = useState<BrewOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [subTab, setSubTab] = useState<"packages" | "services" | "search">("packages");
@@ -45,7 +47,7 @@ export const HomebrewView: React.FC = () => {
       const data = await invoke<BrewOverview>("get_brew_overview");
       setOverview(data);
     } catch (e) {
-      setToast(`加载失败: ${e}`);
+      setToast(`${t("加载失败:")} ${e}`);
     } finally {
       setLoading(false);
     }
@@ -76,7 +78,7 @@ export const HomebrewView: React.FC = () => {
         isCask: isCask ?? false,
       });
     } catch (e) {
-      setLogs((prev) => [...prev, { text: `错误: ${e}`, stream: "stderr" }]);
+      setLogs((prev) => [...prev, { text: `${t("错误:")} ${e}`, stream: "stderr" }]);
       setBusyAction(null);
     }
   };
@@ -86,9 +88,9 @@ export const HomebrewView: React.FC = () => {
     try {
       const updated = await invoke<BrewService[]>("control_brew_service", { name, action });
       setOverview((prev) => (prev ? { ...prev, services: updated } : prev));
-      setToast(`服务 ${name} 已执行 ${action}`);
+      setToast(`${t("服务")} ${name} ${t("已执行")} ${action}`);
     } catch (e) {
-      setToast(`服务操作失败: ${e}`);
+      setToast(`${t("服务操作失败:")} ${e}`);
     } finally {
       setBusyAction(null);
     }
@@ -102,7 +104,7 @@ export const HomebrewView: React.FC = () => {
       const res = await invoke<BrewSearchResult>("search_brew", { query: searchTerm });
       setSearchResult(res);
     } catch (err) {
-      setToast(`搜索失败: ${err}`);
+      setToast(`${t("搜索失败:")} ${err}`);
     } finally {
       setSearching(false);
     }
@@ -114,9 +116,9 @@ export const HomebrewView: React.FC = () => {
         savePath: "/Users/iwanlebron/github/my-mac/Brewfile",
       });
       const lines = content.split("\n").filter(Boolean).length;
-      setToast(`已导出 Brewfile (${lines} 项) 至仓库根目录`);
+      setToast(`${t("已导出 Brewfile")} (${count(lines, "项")}) ${t("至仓库根目录")}`);
     } catch (e) {
-      setToast(`导出失败: ${e}`);
+      setToast(`${t("导出失败:")} ${e}`);
     }
   };
 
@@ -207,7 +209,7 @@ export const HomebrewView: React.FC = () => {
           </div>
           <div className="h-8 w-px bg-[var(--mac-divider)]" />
           <div>
-            <div className="text-[11px] text-[var(--mac-text-secondary)]">可更新</div>
+            <div className="text-[11px] text-[var(--mac-text-secondary)]">{t("可更新")}</div>
             <div
               className="text-lg font-semibold tabular-nums"
               style={{ color: outdatedCount > 0 ? "var(--mac-orange)" : "var(--mac-green)" }}
@@ -217,7 +219,7 @@ export const HomebrewView: React.FC = () => {
           </div>
           <div className="h-8 w-px bg-[var(--mac-divider)]" />
           <div>
-            <div className="text-[11px] text-[var(--mac-text-secondary)]">下载缓存体积</div>
+            <div className="text-[11px] text-[var(--mac-text-secondary)]">{t("下载缓存体积")}</div>
             <div className="text-lg font-semibold text-[var(--mac-text)] tabular-nums">
               {formatBytes(overview?.cache_size_bytes ?? 0)}
             </div>
@@ -231,7 +233,7 @@ export const HomebrewView: React.FC = () => {
             className="mac-btn-secondary"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${busyAction === "update" ? "animate-spin" : ""}`} />
-            同步索引
+            {t("同步索引")}
           </button>
           <button
             onClick={() => runTask("upgrade_all")}
@@ -239,7 +241,7 @@ export const HomebrewView: React.FC = () => {
             className="mac-btn-primary"
           >
             <ArrowUpCircle className="w-3.5 h-3.5" />
-            全部升级
+            {t("全部升级")}
           </button>
           <button
             onClick={() => runTask("cleanup")}
@@ -247,7 +249,7 @@ export const HomebrewView: React.FC = () => {
             className="mac-btn-secondary"
           >
             <Sparkles className="w-3.5 h-3.5" style={{ color: "var(--mac-orange)" }} />
-            清理缓存
+            {t("清理缓存")}
           </button>
           <button
             onClick={() => runTask("doctor")}
@@ -255,16 +257,16 @@ export const HomebrewView: React.FC = () => {
             className="mac-btn-secondary"
           >
             <Stethoscope className="w-3.5 h-3.5" />
-            体检
+            {t("体检")}
           </button>
           <button onClick={handleExportBrewfile} className="mac-btn-secondary">
             <FileDown className="w-3.5 h-3.5" />
-            导出 Brewfile
+            {t("导出 Brewfile")}
           </button>
           <button
             onClick={() => setDrawerOpen((v) => !v)}
             className="mac-btn-secondary px-2"
-            title="切换终端日志"
+            title={t("切换终端日志")}
           >
             <Terminal className="w-3.5 h-3.5" />
           </button>
@@ -278,7 +280,7 @@ export const HomebrewView: React.FC = () => {
         >
           <span>{toast}</span>
           <button onClick={() => setToast(null)} className="hover:underline cursor-pointer">
-            关闭
+            {t("关闭")}
           </button>
         </div>
       )}
@@ -292,7 +294,7 @@ export const HomebrewView: React.FC = () => {
               subTab === "packages" ? "mac-segment-btn-active" : ""
             }`}
           >
-            <Package className="w-3.5 h-3.5" /> 已安装软件
+            <Package className="w-3.5 h-3.5" /> {t("已安装软件")}
           </button>
           <button
             onClick={() => setSubTab("services")}
@@ -300,7 +302,7 @@ export const HomebrewView: React.FC = () => {
               subTab === "services" ? "mac-segment-btn-active" : ""
             }`}
           >
-            <Server className="w-3.5 h-3.5" /> 后台服务 ({overview?.services.length ?? 0})
+            <Server className="w-3.5 h-3.5" /> {t("后台服务")} ({overview?.services.length ?? 0})
           </button>
           <button
             onClick={() => setSubTab("search")}
@@ -308,12 +310,12 @@ export const HomebrewView: React.FC = () => {
               subTab === "search" ? "mac-segment-btn-active" : ""
             }`}
           >
-            <Download className="w-3.5 h-3.5" /> 搜索安装
+            <Download className="w-3.5 h-3.5" /> {t("搜索安装")}
           </button>
         </div>
 
         <button onClick={loadOverview} className="mac-btn-secondary">
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> 刷新
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> {t("刷新")}
         </button>
       </div>
 
@@ -323,12 +325,12 @@ export const HomebrewView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="mac-segmented flex-wrap">
               {[
-                { key: "leaves", label: `主动安装 (${leavesCount})` },
-                { key: "all", label: `全部 (${(overview?.formulae.length ?? 0) + (overview?.casks.length ?? 0)})` },
+                { key: "leaves", label: `${t("主动安装")} (${leavesCount})` },
+                { key: "all", label: `${t("全部")} (${(overview?.formulae.length ?? 0) + (overview?.casks.length ?? 0)})` },
                 { key: "formulae", label: `Formulae (${overview?.formulae.length ?? 0})` },
                 { key: "casks", label: `Casks (${overview?.casks.length ?? 0})` },
-                { key: "outdated", label: `可更新 (${outdatedCount})` },
-                { key: "pinned", label: "已锁定" },
+                { key: "outdated", label: `${t("可更新")} (${outdatedCount})` },
+                { key: "pinned", label: t("已锁定") },
               ].map((f) => (
                 <button
                   key={f.key}
@@ -347,7 +349,7 @@ export const HomebrewView: React.FC = () => {
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索包名或描述..."
+                placeholder={t("搜索包名或描述...")}
                 className="mac-input w-full pl-8 pr-3 py-1.5"
               />
             </div>
@@ -356,11 +358,11 @@ export const HomebrewView: React.FC = () => {
           <div className="mac-card divide-y divide-[var(--mac-divider)] overflow-hidden">
             {loading && !overview ? (
               <div className="p-8 text-center text-xs text-[var(--mac-text-secondary)]">
-                正在读取 Homebrew 已安装列表...
+                {t("正在读取 Homebrew 已安装列表...")}
               </div>
             ) : filteredItems.length === 0 ? (
               <div className="p-8 text-center text-xs text-[var(--mac-text-tertiary)]">
-                没有匹配的软件包
+                {t("没有匹配的软件包")}
               </div>
             ) : (
               filteredItems.slice(0, 120).map((item) => (
@@ -400,7 +402,7 @@ export const HomebrewView: React.FC = () => {
                       )}
                     </div>
                     <div className="text-[11px] text-[var(--mac-text-secondary)] truncate mt-0.5">
-                      {item.desc || "无描述"}
+                      {item.desc || t("无描述")}
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -408,7 +410,7 @@ export const HomebrewView: React.FC = () => {
                       <button
                         onClick={() => invoke("open_external_url", { url: item.homepage })}
                         className="p-1.5 rounded-lg hover:bg-[var(--mac-hover)] text-[var(--mac-text-secondary)] cursor-pointer"
-                        title="打开官网"
+                        title={t("打开官网")}
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                       </button>
@@ -419,7 +421,7 @@ export const HomebrewView: React.FC = () => {
                         disabled={!!busyAction}
                         className="mac-btn-primary py-1 px-2.5 text-[11px]"
                       >
-                        升级
+                        {t("升级")}
                       </button>
                     )}
                     {!item.isCask && (
@@ -427,7 +429,7 @@ export const HomebrewView: React.FC = () => {
                         onClick={() => runTask(item.pinned ? "unpin" : "pin", item.name, false)}
                         disabled={!!busyAction}
                         className="p-1.5 rounded-lg hover:bg-[var(--mac-hover)] text-[var(--mac-text-secondary)] cursor-pointer"
-                        title={item.pinned ? "解除锁定" : "锁定当前版本"}
+                        title={item.pinned ? t("解除锁定") : t("锁定当前版本")}
                       >
                         {item.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
                       </button>
@@ -436,7 +438,7 @@ export const HomebrewView: React.FC = () => {
                       onClick={() => runTask("uninstall", item.name, item.isCask)}
                       disabled={!!busyAction}
                       className="p-1.5 rounded-lg hover:bg-[var(--mac-red-soft)] text-[var(--mac-text-secondary)] hover:text-[var(--mac-red)] cursor-pointer"
-                      title="卸载"
+                      title={t("卸载")}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -453,7 +455,7 @@ export const HomebrewView: React.FC = () => {
         <div className="grid grid-cols-2 gap-3">
           {(overview?.services ?? []).length === 0 ? (
             <div className="col-span-2 mac-card p-8 text-center text-xs text-[var(--mac-text-tertiary)]">
-              未检测到托管的 Homebrew Services
+              {t("未检测到托管的 Homebrew Services")}
             </div>
           ) : (
             overview!.services.map((svc) => {
@@ -474,7 +476,7 @@ export const HomebrewView: React.FC = () => {
                       </span>
                     </div>
                     {svc.user && (
-                      <div className="text-[11px] text-[var(--mac-text-tertiary)] mt-1">用户: {svc.user}</div>
+                      <div className="text-[11px] text-[var(--mac-text-tertiary)] mt-1">{t("用户:")} {svc.user}</div>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -484,7 +486,7 @@ export const HomebrewView: React.FC = () => {
                         disabled={!!busyAction}
                         className="mac-btn-primary py-1 px-2.5 text-[11px]"
                       >
-                        <Play className="w-3 h-3 fill-current" /> 启动
+                        <Play className="w-3 h-3 fill-current" /> {t("启动")}
                       </button>
                     ) : (
                       <>
@@ -492,7 +494,7 @@ export const HomebrewView: React.FC = () => {
                           onClick={() => handleService(svc.name, "restart")}
                           disabled={!!busyAction}
                           className="mac-btn-secondary p-1.5"
-                          title="重启"
+                          title={t("重启")}
                         >
                           <RotateCw className="w-3.5 h-3.5" />
                         </button>
@@ -502,7 +504,7 @@ export const HomebrewView: React.FC = () => {
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
                           style={{ background: "var(--mac-red-soft)", color: "var(--mac-red)" }}
                         >
-                          <Square className="w-3 h-3 fill-current" /> 停止
+                          <Square className="w-3 h-3 fill-current" /> {t("停止")}
                         </button>
                       </>
                     )}
@@ -522,11 +524,11 @@ export const HomebrewView: React.FC = () => {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="输入关键字搜索 Homebrew Formula / Cask，如 ripgrep、redis、raycast..."
+              placeholder={t("输入关键字搜索 Homebrew Formula / Cask，如 ripgrep、redis、raycast...")}
               className="mac-input flex-1 px-3 py-2"
             />
             <button type="submit" disabled={searching} className="mac-btn-primary px-4">
-              {searching ? "搜索中..." : "搜索"}
+              {searching ? t("搜索中...") : t("搜索")}
             </button>
           </form>
 
@@ -544,7 +546,7 @@ export const HomebrewView: React.FC = () => {
                         <span className="text-[var(--mac-text)]">{name}</span>
                         {has ? (
                           <span className="text-[10px] font-medium" style={{ color: "var(--mac-green)" }}>
-                            已安装
+                            {t("已安装")}
                           </span>
                         ) : (
                           <button
@@ -552,7 +554,7 @@ export const HomebrewView: React.FC = () => {
                             disabled={!!busyAction}
                             className="mac-btn-primary py-0.5 px-2 text-[11px]"
                           >
-                            安装
+                            {t("安装")}
                           </button>
                         )}
                       </div>
@@ -572,7 +574,7 @@ export const HomebrewView: React.FC = () => {
                         <span className="text-[var(--mac-text)]">{name}</span>
                         {has ? (
                           <span className="text-[10px] font-medium" style={{ color: "var(--mac-green)" }}>
-                            已安装
+                            {t("已安装")}
                           </span>
                         ) : (
                           <button
@@ -580,7 +582,7 @@ export const HomebrewView: React.FC = () => {
                             disabled={!!busyAction}
                             className="mac-btn-primary py-0.5 px-2 text-[11px]"
                           >
-                            安装 Cask
+                            {t("安装 Cask")}
                           </button>
                         )}
                       </div>
@@ -594,7 +596,7 @@ export const HomebrewView: React.FC = () => {
       )}
 
       <TerminalDrawer
-        title="Homebrew 任务控制台"
+        title={t("Homebrew 任务控制台")}
         lines={logs}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}

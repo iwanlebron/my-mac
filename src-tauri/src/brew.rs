@@ -1,3 +1,4 @@
+use crate::i18n::{tr, tr_format};
 use crate::env_path::{command_with_env, home_dir, resolve_binary};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -146,7 +147,7 @@ pub async fn get_brew_overview() -> BrewOverview {
             casks: Vec::new(),
             services: Vec::new(),
             cache_size_bytes: 0,
-            error: Some("未检测到 Homebrew，请确认已安装至 /opt/homebrew 或 /usr/local".to_string()),
+            error: Some(tr("未检测到 Homebrew，请确认已安装至 /opt/homebrew 或 /usr/local", "Homebrew not found. Check the installation in /opt/homebrew or /usr/local.").to_string()),
         };
     };
 
@@ -316,13 +317,13 @@ pub async fn get_brew_overview() -> BrewOverview {
                         }
                     }
                 }
-                Err(e) => err_msg = Some(format!("解析 brew JSON 失败: {e}")),
+                Err(e) => err_msg = Some(tr_format!("解析 brew JSON 失败: {e}", "Could not parse brew JSON: {e}")),
             }
         }
         Ok(out) => {
             err_msg = Some(String::from_utf8_lossy(&out.stderr).trim().to_string());
         }
-        Err(e) => err_msg = Some(format!("执行 brew 失败: {e}")),
+        Err(e) => err_msg = Some(tr_format!("执行 brew 失败: {e}", "Could not run brew: {e}")),
     }
 
     BrewOverview {
@@ -345,7 +346,7 @@ pub async fn search_brew(query: String) -> Result<BrewSearchResult, String> {
             casks: Vec::new(),
         });
     }
-    let brew_bin = find_brew().ok_or_else(|| "未找到 brew 可执行文件".to_string())?;
+    let brew_bin = find_brew().ok_or_else(|| tr("未找到 brew 可执行文件", "brew executable not found").to_string())?;
 
     let f_fut = async {
         let mut cmd = command_with_env(&brew_bin);
@@ -384,9 +385,9 @@ pub async fn search_brew(query: String) -> Result<BrewSearchResult, String> {
 #[tauri::command]
 pub async fn control_brew_service(name: String, action: String) -> Result<Vec<BrewService>, String> {
     if !matches!(action.as_str(), "start" | "stop" | "restart") {
-        return Err("不支持的服务操作".to_string());
+        return Err(tr("不支持的服务操作", "Unsupported service action").to_string());
     }
-    let brew_bin = find_brew().ok_or_else(|| "未找到 brew 可执行文件".to_string())?;
+    let brew_bin = find_brew().ok_or_else(|| tr("未找到 brew 可执行文件", "brew executable not found").to_string())?;
     let mut cmd = command_with_env(&brew_bin);
     cmd.args(["services", &action, &name])
         .env("HOMEBREW_NO_AUTO_UPDATE", "1")
@@ -415,7 +416,7 @@ pub async fn run_brew_task(
     package: Option<String>,
     is_cask: Option<bool>,
 ) -> Result<i32, String> {
-    let brew_bin = find_brew().ok_or_else(|| "未找到 brew 可执行文件".to_string())?;
+    let brew_bin = find_brew().ok_or_else(|| tr("未找到 brew 可执行文件", "brew executable not found").to_string())?;
     let _guard = state.action_lock.lock().await;
 
     let mut args: Vec<String> = Vec::new();
@@ -424,7 +425,7 @@ pub async fn run_brew_task(
         "update" => args.push("update".to_string()),
         "upgrade_all" => args.push("upgrade".to_string()),
         "upgrade" => {
-            let pkg = package.ok_or_else(|| "缺少包名".to_string())?;
+            let pkg = package.ok_or_else(|| tr("缺少包名", "Missing package name").to_string())?;
             args.push("upgrade".to_string());
             if cask_flag {
                 args.push("--cask".to_string());
@@ -432,7 +433,7 @@ pub async fn run_brew_task(
             args.push(pkg);
         }
         "install" => {
-            let pkg = package.ok_or_else(|| "缺少包名".to_string())?;
+            let pkg = package.ok_or_else(|| tr("缺少包名", "Missing package name").to_string())?;
             args.push("install".to_string());
             if cask_flag {
                 args.push("--cask".to_string());
@@ -440,7 +441,7 @@ pub async fn run_brew_task(
             args.push(pkg);
         }
         "uninstall" => {
-            let pkg = package.ok_or_else(|| "缺少包名".to_string())?;
+            let pkg = package.ok_or_else(|| tr("缺少包名", "Missing package name").to_string())?;
             args.push("uninstall".to_string());
             if cask_flag {
                 args.push("--cask".to_string());
@@ -448,18 +449,18 @@ pub async fn run_brew_task(
             args.push(pkg);
         }
         "pin" => {
-            let pkg = package.ok_or_else(|| "缺少包名".to_string())?;
+            let pkg = package.ok_or_else(|| tr("缺少包名", "Missing package name").to_string())?;
             args.extend(["pin".to_string(), pkg]);
         }
         "unpin" => {
-            let pkg = package.ok_or_else(|| "缺少包名".to_string())?;
+            let pkg = package.ok_or_else(|| tr("缺少包名", "Missing package name").to_string())?;
             args.extend(["unpin".to_string(), pkg]);
         }
         "cleanup" => args.extend(["cleanup".to_string(), "--prune=all".to_string()]),
         "cleanup_dry_run" => args.extend(["cleanup".to_string(), "-n".to_string()]),
         "autoremove" => args.push("autoremove".to_string()),
         "doctor" => args.push("doctor".to_string()),
-        _ => return Err(format!("不支持的 Homebrew 操作: {action}")),
+        _ => return Err(tr_format!("不支持的 Homebrew 操作: {action}", "Unsupported Homebrew action: {action}")),
     }
 
     let _ = app.emit(
@@ -482,7 +483,7 @@ pub async fn run_brew_task(
         cmd.env("HOMEBREW_NO_AUTO_UPDATE", "1");
     }
 
-    let mut child = cmd.spawn().map_err(|e| format!("启动 brew 失败: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| tr_format!("启动 brew 失败: {e}", "Could not start brew: {e}"))?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
@@ -534,7 +535,7 @@ pub async fn run_brew_task(
         "brew://log",
         BrewLogEvent {
             action,
-            line: format!("进程已结束 (exit code: {code})"),
+            line: tr_format!("进程已结束 (exit code: {code})", "Process finished (exit code: {code})"),
             stream: "meta".to_string(),
             done: true,
             exit_code: Some(code),
@@ -546,7 +547,7 @@ pub async fn run_brew_task(
 
 #[tauri::command]
 pub async fn export_brewfile(save_path: Option<String>) -> Result<String, String> {
-    let brew_bin = find_brew().ok_or_else(|| "未找到 brew 可执行文件".to_string())?;
+    let brew_bin = find_brew().ok_or_else(|| tr("未找到 brew 可执行文件", "brew executable not found").to_string())?;
     let mut cmd = command_with_env(&brew_bin);
     cmd.args(["bundle", "dump", "--file=-"])
         .env("HOMEBREW_NO_AUTO_UPDATE", "1")
@@ -560,7 +561,7 @@ pub async fn export_brewfile(save_path: Option<String>) -> Result<String, String
         let p = crate::env_path::expand_tilde(&path);
         tokio::fs::write(&p, &content)
             .await
-            .map_err(|e| format!("写入 Brewfile 失败: {e}"))?;
+            .map_err(|e| tr_format!("写入 Brewfile 失败: {e}", "Could not write Brewfile: {e}"))?;
     }
     Ok(content)
 }

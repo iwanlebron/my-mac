@@ -1,3 +1,4 @@
+use crate::i18n::{tr, tr_format};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::io;
@@ -95,7 +96,7 @@ pub async fn start_speed_test(
     if let Some(prev) = state
         .cancel
         .lock()
-        .map_err(|_| "无法启动测速")?
+        .map_err(|_| tr("无法启动测速", "Could not start speed test"))?
         .replace(token.clone())
     {
         prev.cancel();
@@ -191,7 +192,7 @@ struct QualityReport {
 
 fn parse_report(bytes: &[u8]) -> Result<SpeedTestResult, String> {
     let report: QualityReport =
-        serde_json::from_slice(bytes).map_err(|e| format!("Apple 测速结果不完整：{e}"))?;
+        serde_json::from_slice(bytes).map_err(|e| tr_format!("Apple 测速结果不完整：{e}", "Incomplete Apple speed test results: {e}"))?;
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -213,16 +214,16 @@ fn parse_report(bytes: &[u8]) -> Result<SpeedTestResult, String> {
 async fn run_network_quality(
     mut on_rates: impl FnMut(f64, f64),
 ) -> Result<SpeedTestResult, String> {
-    let dir = tempfile::tempdir().map_err(|e| format!("无法创建测速临时目录：{e}"))?;
+    let dir = tempfile::tempdir().map_err(|e| tr_format!("无法创建测速临时目录：{e}", "Could not create temporary speed test directory: {e}"))?;
     let report = dir.path().join("result.json");
-    let (reader, writer) = progress_terminal().map_err(|e| format!("无法读取实时速率：{e}"))?;
+    let (reader, writer) = progress_terminal().map_err(|e| tr_format!("无法读取实时速率：{e}", "Could not read live speeds: {e}"))?;
     let child = Command::new("/usr/bin/networkQuality")
         .args([format!("-c{}", report.display()), "-M".into(), "20".into()])
         .stdout(writer)
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| format!("无法启动 networkQuality：{e}"))?;
+        .map_err(|e| tr_format!("无法启动 networkQuality：{e}", "Could not start networkQuality: {e}"))?;
 
     // Progress redraws use carriage returns, not newline-terminated lines.
     let mut frames = BufReader::new(reader).split(b'\r');
@@ -241,18 +242,19 @@ async fn run_network_quality(
             }
         }
     }
-    .map_err(|e| format!("networkQuality 执行中断：{e}"))?;
+    .map_err(|e| tr_format!("networkQuality 执行中断：{e}", "networkQuality interrupted: {e}"))?;
     if !out.status.success() {
         let message = String::from_utf8_lossy(&out.stderr);
-        return Err(format!(
+        return Err(tr_format!(
             "Apple 测速失败（{}）{}",
+            "Apple speed test failed ({}): {}",
             out.status,
             message.trim()
         ));
     }
     let bytes = tokio::fs::read(report)
         .await
-        .map_err(|e| format!("读取 Apple 测速结果失败：{e}"))?;
+        .map_err(|e| tr_format!("读取 Apple 测速结果失败：{e}", "Could not read Apple speed test results: {e}"))?;
     parse_report(&bytes)
 }
 
