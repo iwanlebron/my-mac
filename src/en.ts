@@ -324,5 +324,17 @@ export const english = {
   "个进程": "processes",
   "受保护": "Protected",
   "开机自动启动": "Launch at login",
-  "登录 macOS 时静默常驻顶部菜单栏": "Start quietly in the menu bar when you log in"
+  "登录 macOS 时静默常驻顶部菜单栏": "Start quietly in the menu bar when you log in",
+  "按应用": "By App",
+  "按进程": "Processes",
+  "应用 / 进程": "App / Process",
+  "进程数": "Procs",
+  "个应用": "apps",
+  "搜索应用、进程名、PID 或命令行...": "Search by app, process, PID, or command…",
+  "确认结束应用": "Confirm quit app",
+  "将向该应用下的所有可结束进程发送 SIGTERM（优雅退出）或 SIGKILL（强制立即终止）。未保存的工作可能会丢失。": "Send SIGTERM (graceful quit) or SIGKILL (force terminate) to all terminable processes in this app. Unsaved work may be lost.",
+  "其中受系统保护的进程将自动跳过。": "Protected system processes will be skipped automatically.",
+  "已向应用进程发送退出信号": "Termination signal sent to app",
+  "部分进程结束失败:": "Some processes could not be terminated:",
+  "已跳过受保护进程": "protected skipped"
 };

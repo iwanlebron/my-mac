@@ -46,7 +46,7 @@ Homebrew, Docker, and the AI command-line tools are optional. You can monitor ha
 | View | What you can do |
 | --- | --- |
 | Hardware Overview | Track per-core CPU load, GPU usage, memory pressure, disk space and live I/O, plus temperature, fan speed, battery health, and power readings where supported. Includes a built-in sequential disk read/write benchmark. |
-| Processes | Monitor active processes sorted by CPU, memory, disk I/O, or network traffic. Filter user processes, search by name, PID, or command line, inspect executable paths, and gracefully quit (`SIGTERM`) or force quit (`SIGKILL`) non-protected processes. |
+| Processes | Monitor active processes grouped by app (expandable to inspect child processes) or in a flat list, sorted by CPU, memory, disk I/O, or network traffic. Filter user processes, search by app, name, PID, or command line, inspect executable paths, and gracefully quit (`SIGTERM`) or force quit (`SIGKILL`) non-protected processes or app groups. |
 | Network & Speed Test | Watch live upload and download rates and measure bandwidth, idle latency, and responsiveness (RPM) with the built-in macOS `networkQuality` tool. |
 | Homebrew | Search and install formulae and casks, review and apply upgrades, pin versions, clear download cache, start or stop services, export a Brewfile, and follow live console output. |
 | Docker | Start and stop the container engine (OrbStack / Docker Desktop), containers, and Compose projects; stream live logs; open a shell in a container; manage image tags and volumes; and analyze or reclaim Docker disk space. Requires the Docker CLI and a running engine. |

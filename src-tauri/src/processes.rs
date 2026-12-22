@@ -364,6 +364,131 @@ pub async fn terminate_process(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct TerminateGroupResult {
+    pub terminated: usize,
+    pub already_exited: usize,
+    pub skipped_protected: usize,
+    pub failed_count: usize,
+    pub first_error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn terminate_process_group(
+    pids: Vec<u32>,
+    force: bool,
+    state: tauri::State<'_, Arc<ProcessMonitorState>>,
+) -> Result<TerminateGroupResult, String> {
+    let mut unique_pids = Vec::with_capacity(pids.len());
+    for pid in pids {
+        if !unique_pids.contains(&pid) {
+            unique_pids.push(pid);
+        }
+    }
+    if unique_pids.is_empty() {
+        return Err(tr("没有可结束的进程", "No processes to terminate").to_string());
+    }
+
+    let self_pid = std::process::id();
+    let state_arc = Arc::clone(state.inner());
+
+    tokio::task::spawn_blocking(move || {
+        let mut skipped_protected = 0usize;
+        let mut allowed_pids = Vec::with_capacity(unique_pids.len());
+
+        if let Ok(mut guard) = state_arc.sampler.lock() {
+            let sys_pids: Vec<Pid> = unique_pids.iter().map(|&p| Pid::from_u32(p)).collect();
+            guard.sys.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&sys_pids),
+                false,
+                ProcessRefreshKind::nothing(),
+            );
+            for &pid in &unique_pids {
+                if pid <= 1 || pid == self_pid {
+                    skipped_protected += 1;
+                    continue;
+                }
+                if let Some(p) = guard.sys.process(Pid::from_u32(pid)) {
+                    let name = p.name().to_string_lossy();
+                    if is_protected_process(pid, &name, self_pid) {
+                        skipped_protected += 1;
+                        continue;
+                    }
+                }
+                allowed_pids.push(pid);
+            }
+        } else {
+            for &pid in &unique_pids {
+                if pid <= 1 || pid == self_pid {
+                    skipped_protected += 1;
+                } else {
+                    allowed_pids.push(pid);
+                }
+            }
+        }
+
+        if allowed_pids.is_empty() {
+            return Err(tr(
+                "所选进程均受系统保护，无法结束",
+                "All selected processes are protected and cannot be terminated",
+            )
+            .to_string());
+        }
+
+        let sig = if force { libc::SIGKILL } else { libc::SIGTERM };
+        let mut terminated = 0usize;
+        let mut already_exited = 0usize;
+        let mut failed_count = 0usize;
+        let mut first_error: Option<String> = None;
+
+        for pid in allowed_pids {
+            let rc = unsafe { libc::kill(pid as libc::pid_t, sig) };
+            if rc == 0 {
+                terminated += 1;
+            } else {
+                let err = std::io::Error::last_os_error();
+                match err.raw_os_error() {
+                    Some(libc::ESRCH) => already_exited += 1,
+                    Some(libc::EPERM) => {
+                        failed_count += 1;
+                        if first_error.is_none() {
+                            first_error = Some(
+                                tr(
+                                    "权限不足：无法结束其他用户或系统权限的进程",
+                                    "Permission denied: cannot terminate a process owned by another user or root",
+                                )
+                                .to_string(),
+                            );
+                        }
+                    }
+                    _ => {
+                        failed_count += 1;
+                        if first_error.is_none() {
+                            first_error = Some(err.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        if terminated == 0 && already_exited == 0 {
+            return Err(first_error.unwrap_or_else(|| {
+                tr("结束进程组失败", "Could not terminate process group").to_string()
+            }));
+        }
+
+        Ok(TerminateGroupResult {
+            terminated,
+            already_exited,
+            skipped_protected,
+            failed_count,
+            first_error,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

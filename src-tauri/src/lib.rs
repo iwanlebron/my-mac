@@ -186,6 +186,7 @@ pub fn run() {
             metrics::set_tray_config,
             processes::get_processes_snapshot,
             processes::terminate_process,
+            processes::terminate_process_group,
             tray::get_tray_dev_status,
             tray::refresh_tray_dev_status_cmd,
             tray::tray_toggle_brew_service,

@@ -37,6 +37,14 @@ export interface ProcessesSnapshot {
   processes: ProcessItem[];
 }
 
+export interface TerminateGroupResult {
+  terminated: number;
+  already_exited: number;
+  skipped_protected: number;
+  failed_count: number;
+  first_error: string | null;
+}
+
 export interface CpuMetrics {
   brand: string;
   total_usage: number;
