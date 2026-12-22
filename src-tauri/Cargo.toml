@@ -3,6 +3,7 @@ name = "my-mac-pulse"
 version = "0.1.0"
 description = "Native macOS Apple Silicon Hardware, Network Speedtest, Homebrew, Docker & AI Quota Monitor"
 authors = ["iwanlebron"]
+license = "MIT"
 edition = "2021"
 default-run = "MyMacPulse"
 
