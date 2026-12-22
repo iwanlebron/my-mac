@@ -150,6 +150,14 @@ impl QuotaCache {
         Ok(())
     }
 
+    fn fresh(self, now: u64, force_refresh: bool) -> Self {
+        let reusable = |ts| !force_refresh && now.saturating_sub(ts) < 5 * 60 * 1000;
+        Self {
+            agy: self.agy.filter(|q| reusable(q.fetched_at_ms)),
+            gpt: self.gpt.filter(|q| reusable(q.fetched_at_ms)),
+        }
+    }
+
     // Keep only successful snapshots. A failed refresh must not advance the TTL.
     fn resolve(&mut self, mut agy: AgyQuotaSnapshot, mut gpt: GptQuotaSnapshot) -> AiQuotasResponse {
         if agy.available {
@@ -194,7 +202,10 @@ pub struct AiUsageState {
 impl AiUsageState {
     pub fn new(cache_dir: Option<PathBuf>) -> Arc<Self> {
         let cache_path = cache_dir.map(|dir| dir.join("ai-quotas.json"));
-        let cache = cache_path.as_deref().map(QuotaCache::load).unwrap_or_default();
+        let cache = cache_path
+            .as_deref()
+            .map(QuotaCache::load)
+            .unwrap_or_default();
         Arc::new(Self {
             cached_quotas: Mutex::new(cache),
             cache_path,
@@ -511,8 +522,14 @@ async fn fetch_gpt_quota() -> GptQuotaSnapshot {
 }
 
 #[tauri::command]
-pub fn get_cached_ai_quotas(state: tauri::State<'_, Arc<AiUsageState>>) -> Result<QuotaCache, String> {
-    state.cached_quotas.lock().map(|c| c.clone()).map_err(|e| e.to_string())
+pub fn get_cached_ai_quotas(
+    state: tauri::State<'_, Arc<AiUsageState>>,
+) -> Result<QuotaCache, String> {
+    state
+        .cached_quotas
+        .lock()
+        .map(|c| c.clone())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -522,20 +539,18 @@ pub async fn get_ai_quotas(
 ) -> Result<AiQuotasResponse, String> {
     // The tray and the window share a refresh, but reading the cache never waits on a CLI.
     let _refresh = state.refresh_lock.lock().await;
-    let cached = get_cached_ai_quotas(state.clone())?;
-    let now = now_ms();
-    let fresh = |ts| !force_refresh && now.saturating_sub(ts) < 5 * 60 * 1000;
+    let cached = get_cached_ai_quotas(state.clone())?.fresh(now_ms(), force_refresh);
     let (agy, gpt) = tokio::join!(
         async {
             match cached.agy {
-                Some(q) if fresh(q.fetched_at_ms) => q,
-                _ => fetch_agy_quota().await,
+                Some(q) => q,
+                None => fetch_agy_quota().await,
             }
         },
         async {
             match cached.gpt {
-                Some(q) if fresh(q.fetched_at_ms) => q,
-                _ => fetch_gpt_quota().await,
+                Some(q) => q,
+                None => fetch_gpt_quota().await,
             }
         }
     );
@@ -890,6 +905,103 @@ pub fn link_codex_cli_to_path() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn agy_result(ts: u64, ok: bool) -> AgyQuotaSnapshot {
+        AgyQuotaSnapshot {
+            available: ok,
+            source: if ok { "live_cli" } else { "unavailable" }.into(),
+            groups: if ok {
+                vec![AgyQuotaGroup {
+                    name: "Gemini".into(),
+                    description: String::new(),
+                    buckets: vec![AgyQuotaBucket {
+                        id: "test".into(),
+                        name: String::new(),
+                        description: String::new(),
+                        window: "5h".into(),
+                        remaining_percent: 42.0,
+                        reset_time: None,
+                    }],
+                }]
+            } else {
+                vec![]
+            },
+            fetched_at_ms: ts,
+            error: (!ok).then(|| "timed out waiting for authentication".into()),
+        }
+    }
+
+    fn gpt_result(ts: u64, ok: bool) -> GptQuotaSnapshot {
+        GptQuotaSnapshot {
+            available: ok,
+            source: if ok { "live_rpc" } else { "unavailable" }.into(),
+            plan_type: None,
+            ordinary_usage_allowed: None,
+            primary: ok.then_some(GptQuotaWindow {
+                window_minutes: 300,
+                used_percent: 100.0,
+                remaining_percent: 0.0,
+                resets_at_epoch: None,
+            }),
+            secondary: None,
+            credits_balance: None,
+            codex_in_path: ok,
+            codex_binary_path: None,
+            fetched_at_ms: ts,
+            error: (!ok).then(|| "RPC timeout".into()),
+        }
+    }
+
+    #[test]
+    fn failed_refresh_preserves_last_success_for_each_provider() {
+        let mut cache = QuotaCache::default();
+        cache.resolve(agy_result(1, true), gpt_result(1, true));
+        let partial = cache.resolve(agy_result(400_000, false), gpt_result(400_000, true));
+        assert_eq!(partial.agy.source, "cache");
+        assert!(partial.agy.available && partial.agy.error.is_some());
+        assert_eq!(partial.agy.groups[0].buckets[0].remaining_percent, 42.0);
+        assert_eq!(partial.agy.fetched_at_ms, 1);
+        assert_eq!(partial.gpt.source, "live_rpc");
+
+        let fresh = cache.clone().fresh(400_001, false);
+        assert!(fresh.agy.is_none() && fresh.gpt.is_some());
+        let forced = cache.clone().fresh(400_001, true);
+        assert!(forced.agy.is_none() && forced.gpt.is_none());
+
+        let both = cache.resolve(agy_result(400_002, false), gpt_result(400_002, false));
+        assert_eq!(both.agy.fetched_at_ms, 1);
+        assert_eq!(both.gpt.fetched_at_ms, 400_000);
+        assert_eq!(both.gpt.source, "cache");
+        assert_eq!(both.gpt.primary.unwrap().remaining_percent, 0.0);
+        assert!(!both.gpt.codex_in_path);
+        let recovered = cache.resolve(agy_result(400_003, true), gpt_result(400_003, false));
+        assert_eq!(recovered.agy.source, "live_cli");
+        assert!(recovered.agy.error.is_none());
+        assert_eq!(cache.agy.unwrap().fetched_at_ms, 400_003);
+    }
+
+    #[test]
+    fn disk_cache_survives_restart_and_does_not_store_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai-quotas.json");
+        std::fs::write(&path, b"invalid").unwrap();
+        let mut cache = QuotaCache::load(&path);
+        let missing = cache.resolve(agy_result(1, false), gpt_result(1, false));
+        assert!(!missing.agy.available && !missing.gpt.available);
+        assert!(missing.agy.error.is_some() && missing.gpt.error.is_some());
+        assert!(cache.agy.is_none() && cache.gpt.is_none());
+
+        cache.resolve(agy_result(2, true), gpt_result(2, false));
+        cache.resolve(agy_result(3, false), gpt_result(3, true));
+        cache.save(&path).unwrap();
+        let restored = AiUsageState::new(Some(dir.path().to_path_buf()));
+        let mut cache = restored.cached_quotas.lock().unwrap();
+        assert!(cache.agy.as_ref().unwrap().error.is_none());
+        let result = cache.resolve(agy_result(4, false), gpt_result(4, false));
+        assert_eq!(result.agy.fetched_at_ms, 2);
+        assert_eq!(result.gpt.fetched_at_ms, 3);
+        assert!(result.agy.available && result.gpt.available);
+    }
 
     #[test]
     fn test_local_ai_analytics_reads_agy_and_codex() {
