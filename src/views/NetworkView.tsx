@@ -13,10 +13,10 @@ interface NetworkViewProps {
 
 export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
   const latest = history[history.length - 1];
-  const [mode, setMode] = useState<"http_stream" | "apple_network_quality">("http_stream");
-  const [customUrl, setCustomUrl] = useState("");
-  const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<SpeedTestProgress | null>(null);
+  const running = progress?.phase === "running";
+  const result = progress?.phase === "done" ? progress.result : null;
+  const rates = running ? progress : result;
   const [testHistory, setTestHistory] = useState<SpeedTestResult[]>([]);
   const [connReport, setConnReport] = useState<ConnectivityReport | null>(null);
   const [probing, setProbing] = useState(false);
@@ -48,10 +48,7 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
     const unlistenPromise = listen<SpeedTestProgress>("speedtest://progress", (event) => {
       const p = event.payload;
       setProgress(p);
-      if (p.phase === "done" || p.phase === "cancelled" || p.phase === "error") {
-        setRunning(false);
-        loadHistory();
-      }
+      if (p.phase === "done") loadHistory();
     });
     return () => {
       unlistenPromise.then((u) => u());
@@ -59,37 +56,16 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
   }, []);
 
   const handleStart = async () => {
-    setRunning(true);
-    setProgress({
-      phase: mode === "apple_network_quality" ? "apple_nq" : "ping",
-      current_mbps: 0,
-      progress_pct: 4,
-      ping_ms: null,
-      jitter_ms: null,
-      download_mbps: null,
-      upload_mbps: null,
-      responsiveness_rpm: null,
-      interface_name: null,
-      server_label: mode === "apple_network_quality" ? "Apple networkQuality" : "Cloudflare Edge",
-      samples: [],
-      error: null,
-    });
+    setProgress({ phase: "running", download_mbps: null, upload_mbps: null });
     try {
-      await invoke("start_speed_test", {
-        mode,
-        customDownloadUrl: customUrl.trim() ? customUrl.trim() : null,
-      });
+      await invoke("start_speed_test");
     } catch (err) {
-      setRunning(false);
-      setProgress((prev) =>
-        prev ? { ...prev, phase: "error", error: String(err) } : null,
-      );
+      setProgress({ phase: "error", error: String(err) });
     }
   };
 
   const handleStop = async () => {
     await invoke("cancel_speed_test");
-    setRunning(false);
   };
 
   const rxSeries = history.map((s) => s.network.rx_bytes_per_sec / 1024);
@@ -200,55 +176,21 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
         </div>
       </div>
 
-      {/* Dual-Engine Speedtest */}
+      {/* Apple networkQuality */}
       <div className="grid grid-cols-12 gap-4">
         <div className="col-span-7 mac-card p-5">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <Gauge className="w-4 h-4" style={{ color: "var(--mac-accent)" }} />
-              <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">双引擎网络测速台</h3>
+              <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">网络测速</h3>
             </div>
-            <div className="mac-segmented">
-              <button
-                onClick={() => setMode("http_stream")}
-                disabled={running}
-                className={`mac-segment-btn ${mode === "http_stream" ? "mac-segment-btn-active" : ""}`}
-              >
-                HTTP 实时流式
-              </button>
-              <button
-                onClick={() => setMode("apple_network_quality")}
-                disabled={running}
-                className={`mac-segment-btn ${
-                  mode === "apple_network_quality" ? "mac-segment-btn-active" : ""
-                }`}
-              >
-                Apple networkQuality
-              </button>
-            </div>
+            <span className="text-xs text-[var(--mac-text-secondary)]">Apple networkQuality</span>
           </div>
 
-          {mode === "http_stream" && (
-            <div className="mb-3">
-              <input
-                type="text"
-                value={customUrl}
-                onChange={(e) => setCustomUrl(e.target.value)}
-                disabled={running}
-                placeholder="可选：填入自定义测速下载 URL（留空默认使用 Cloudflare 节点）"
-                className="mac-input w-full px-3 py-1.5"
-              />
-            </div>
-          )}
-
           <div className="flex flex-col items-center py-2">
-            <SpeedGauge
-              mbps={progress?.current_mbps ?? 0}
-              phase={progress?.phase ?? "idle"}
-              progressPct={progress?.progress_pct ?? 0}
-            />
+            <SpeedGauge mbps={rates?.download_mbps ?? null} phase={progress?.phase ?? "idle"} />
 
-            {progress?.error && (
+            {progress?.phase === "error" && (
               <div
                 className="mt-2 text-xs px-3 py-1.5 rounded-lg"
                 style={{ background: "var(--mac-red-soft)", color: "var(--mac-red)" }}
@@ -280,27 +222,25 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
             <div className="mac-subcard p-2">
               <div className="text-[10px] text-[var(--mac-text-secondary)]">下载带宽</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: "var(--mac-green)" }}>
-                {progress?.download_mbps != null ? `${progress.download_mbps.toFixed(1)} Mbps` : "-"}
+                {rates?.download_mbps != null ? `${rates.download_mbps.toFixed(1)} Mbps` : "-"}
               </div>
             </div>
             <div className="mac-subcard p-2">
               <div className="text-[10px] text-[var(--mac-text-secondary)]">上传带宽</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: "var(--mac-purple)" }}>
-                {progress?.upload_mbps != null ? `${progress.upload_mbps.toFixed(1)} Mbps` : "-"}
+                {rates?.upload_mbps != null ? `${rates.upload_mbps.toFixed(1)} Mbps` : "-"}
               </div>
             </div>
             <div className="mac-subcard p-2">
-              <div className="text-[10px] text-[var(--mac-text-secondary)]">延迟 / 抖动</div>
+              <div className="text-[10px] text-[var(--mac-text-secondary)]">空闲延迟</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: "var(--mac-accent)" }}>
-                {progress?.ping_ms != null
-                  ? `${progress.ping_ms.toFixed(0)} ms${progress.jitter_ms != null ? ` / ±${progress.jitter_ms.toFixed(0)}` : ""}`
-                  : "-"}
+                {result?.ping_ms != null ? `${result.ping_ms.toFixed(0)} ms` : "-"}
               </div>
             </div>
             <div className="mac-subcard p-2">
               <div className="text-[10px] text-[var(--mac-text-secondary)]">响应度 (RPM)</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--mac-text)]">
-                {progress?.responsiveness_rpm != null ? Math.round(progress.responsiveness_rpm) : "-"}
+                {result?.responsiveness_rpm != null ? Math.round(result.responsiveness_rpm) : "-"}
               </div>
             </div>
           </div>
@@ -321,7 +261,7 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
               {testHistory.map((item) => (
                 <div key={item.id} className="mac-subcard p-3 text-xs">
                   <div className="flex items-center justify-between text-[11px] text-[var(--mac-text-secondary)] mb-1.5">
-                    <span className="font-medium text-[var(--mac-text)]">{item.server_label}</span>
+                    <span className="font-medium text-[var(--mac-text)]">Apple networkQuality</span>
                     <span>{new Date(item.timestamp_ms).toLocaleTimeString()}</span>
                   </div>
                   <div className="flex items-center justify-between tabular-nums">

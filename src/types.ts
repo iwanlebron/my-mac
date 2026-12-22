@@ -108,28 +108,16 @@ export interface TrayDisplayConfig {
   close_to_tray: boolean;
 }
 
-export interface SpeedTestProgress {
-  phase: "ping" | "download" | "upload" | "apple_nq" | "done" | "cancelled" | "error" | string;
-  current_mbps: number;
-  progress_pct: number;
-  ping_ms: number | null;
-  jitter_ms: number | null;
-  download_mbps: number | null;
-  upload_mbps: number | null;
-  responsiveness_rpm: number | null;
-  interface_name: string | null;
-  server_label: string;
-  samples: number[];
-  error: string | null;
-}
+export type SpeedTestProgress =
+  | { phase: "running"; download_mbps: number | null; upload_mbps: number | null }
+  | { phase: "done"; result: SpeedTestResult }
+  | { phase: "cancelled" }
+  | { phase: "error"; error: string };
 
 export interface SpeedTestResult {
   id: number;
   timestamp_ms: number;
-  mode: string;
-  server_label: string;
   ping_ms: number | null;
-  jitter_ms: number | null;
   download_mbps: number;
   upload_mbps: number;
   responsiveness_rpm: number | null;

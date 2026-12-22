@@ -1,13 +1,13 @@
 import React from "react";
+import type { SpeedTestProgress } from "../types";
 
 interface SpeedGaugeProps {
-  mbps: number;
-  phase: string;
-  progressPct: number;
+  mbps: number | null;
+  phase: SpeedTestProgress["phase"] | "idle";
 }
 
-export const SpeedGauge: React.FC<SpeedGaugeProps> = ({ mbps, phase, progressPct }) => {
-  const norm = mbps <= 0 ? 0 : Math.min(1, Math.log10(mbps + 1) / Math.log10(1001));
+export const SpeedGauge: React.FC<SpeedGaugeProps> = ({ mbps, phase }) => {
+  const norm = mbps == null || mbps <= 0 ? 0 : Math.min(1, Math.log10(mbps + 1) / Math.log10(1001));
   const r = 84;
   const cx = 110;
   const cy = 110;
@@ -17,22 +17,11 @@ export const SpeedGauge: React.FC<SpeedGaugeProps> = ({ mbps, phase, progressPct
   const arcLen = (sweep / 360) * circumference;
   const dashOffset = arcLen * (1 - norm);
 
-  const phaseColor =
-    phase === "upload"
-      ? "var(--mac-purple-bar)"
-      : phase === "apple_nq"
-        ? "var(--mac-accent)"
-        : phase === "error"
-          ? "var(--mac-red-bar)"
-          : "var(--mac-green-bar)";
-
-  const phaseLabel: Record<string, string> = {
+  const phaseColor = phase === "running" ? "var(--mac-accent)" : "var(--mac-green-bar)";
+  const phaseLabel = {
     idle: "就绪",
-    ping: "测延迟中...",
-    download: "下行测速中",
-    upload: "上行测速中",
-    apple_nq: "Apple 官方综合评估中...",
-    done: "测速完成",
+    running: mbps == null ? "准备中…" : "实时下载",
+    done: "测速完成 · 下载",
     cancelled: "已停止",
     error: "测速失败",
   };
@@ -73,7 +62,7 @@ export const SpeedGauge: React.FC<SpeedGaugeProps> = ({ mbps, phase, progressPct
           className="font-semibold tabular-nums"
           style={{ fontSize: 34, fill: "var(--mac-text)" }}
         >
-          {mbps >= 100 ? mbps.toFixed(0) : mbps.toFixed(1)}
+          {mbps != null ? mbps.toFixed(1) : phase === "idle" ? "0.0" : "—"}
         </text>
         <text
           x={cx}
@@ -91,20 +80,9 @@ export const SpeedGauge: React.FC<SpeedGaugeProps> = ({ mbps, phase, progressPct
           className="text-xs"
           style={{ fill: "var(--mac-text-secondary)" }}
         >
-          {phaseLabel[phase] ?? phase}
+          {phaseLabel[phase]}
         </text>
       </svg>
-      {progressPct > 0 && progressPct < 100 && (
-        <div
-          className="mt-1 w-44 h-1.5 rounded-full overflow-hidden"
-          style={{ background: "var(--mac-track)" }}
-        >
-          <div
-            className="h-full rounded-full transition-all duration-200"
-            style={{ width: `${Math.min(100, progressPct)}%`, background: phaseColor }}
-          />
-        </div>
-      )}
     </div>
   );
 };
