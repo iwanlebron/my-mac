@@ -1,30 +1,63 @@
 import { useI18n } from "../i18n";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { Terminal, Trash2, X } from "lucide-react";
 
-interface TerminalDrawerProps {
-  title: string;
-  lines: { text: string; stream?: string }[];
-  open: boolean;
-  onClose: () => void;
-  onClear: () => void;
+type LogLine = { id: number; text: string; stream?: string };
+
+export interface TerminalHandle {
+  append: (text: string, stream?: string) => void;
+  reset: (message: string) => void;
 }
 
-export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
-  title,
-  lines,
-  open,
-  onClose,
-  onClear,
-}) => {
+interface TerminalDrawerProps {
+  ref: React.Ref<TerminalHandle>;
+  title: string;
+  open: boolean;
+  onClose: () => void;
+}
+
+export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ ref, title, open, onClose }) => {
   const { t, count } = useI18n();
   const bottomRef = useRef<HTMLDivElement>(null);
+  const buffer = useRef<LogLine[]>([]);
+  const nextId = useRef(0);
+  const frame = useRef<number | null>(null);
+  const [lines, setLines] = useState<LogLine[]>([]);
+
+  // Keep buffering while collapsed, and publish at most one snapshot per frame.
+  useImperativeHandle(ref, () => ({
+    append(text, stream) {
+      buffer.current.push({ id: nextId.current++, text, stream });
+      if (buffer.current.length > 401) buffer.current.shift();
+      if (open && frame.current === null) {
+        frame.current = window.requestAnimationFrame(() => {
+          frame.current = null;
+          setLines(buffer.current.slice());
+        });
+      }
+    },
+    reset(message) {
+      buffer.current = [{ id: nextId.current++, text: message, stream: "meta" }];
+      if (open) setLines(buffer.current.slice());
+    },
+  }), [open]);
+
+  useLayoutEffect(() => {
+    if (open) setLines(buffer.current.slice());
+    return () => {
+      if (frame.current !== null) window.cancelAnimationFrame(frame.current);
+      frame.current = null;
+    };
+  }, [open]);
 
   useEffect(() => {
-    if (open) {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
+    if (open) bottomRef.current?.scrollIntoView({ block: "nearest" });
   }, [lines, open]);
+
+  const onClear = () => {
+    buffer.current = [];
+    setLines([]);
+  };
 
   if (!open) return null;
 
@@ -63,9 +96,9 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
         {lines.length === 0 ? (
           <div className="text-zinc-500">{t("等待输出...")}</div>
         ) : (
-          lines.map((l, idx) => (
+          lines.map((l) => (
             <div
-              key={idx}
+              key={l.id}
               className={
                 l.stream === "stderr"
                   ? "text-amber-300/90 whitespace-pre-wrap break-all"

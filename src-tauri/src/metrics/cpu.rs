@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::ffi::CString;
-use sysinfo::{CpuRefreshKind, ProcessesToUpdate, RefreshKind, System};
+use sysinfo::{CpuRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProcessBrief {
@@ -130,11 +130,23 @@ impl CpuCollector {
         };
 
         if self.tick_count % 2 == 0 {
-            self.sys.refresh_processes(ProcessesToUpdate::All, true);
-            let mut procs: Vec<ProcessBrief> = self
-                .sys
-                .processes()
-                .values()
+            self.sys.refresh_processes_specifics(
+                ProcessesToUpdate::All,
+                true,
+                ProcessRefreshKind::nothing().with_cpu().with_memory(),
+            );
+            // Rank borrowed processes before allocating names for the six displayed rows.
+            let mut procs: Vec<_> = self.sys.processes().values().collect();
+            let by_cpu = |a: &&sysinfo::Process, b: &&sysinfo::Process| {
+                b.cpu_usage().total_cmp(&a.cpu_usage())
+            };
+            if procs.len() > 6 {
+                procs.select_nth_unstable_by(6, by_cpu);
+                procs.truncate(6);
+            }
+            procs.sort_unstable_by(by_cpu);
+            self.cached_processes = procs
+                .into_iter()
                 .map(|p| ProcessBrief {
                     pid: p.pid().as_u32(),
                     name: p.name().to_string_lossy().into_owned(),
@@ -142,13 +154,6 @@ impl CpuCollector {
                     memory_bytes: p.memory(),
                 })
                 .collect();
-            procs.sort_by(|a, b| {
-                b.cpu_usage
-                    .partial_cmp(&a.cpu_usage)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-            procs.truncate(6);
-            self.cached_processes = procs;
         }
         self.tick_count += 1;
 

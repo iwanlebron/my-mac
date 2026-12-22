@@ -137,6 +137,27 @@ fn parse_services_json(raw: &str) -> Vec<BrewService> {
         .collect()
 }
 
+async fn list_services(brew_bin: &Path) -> std::io::Result<Vec<BrewService>> {
+    let out = command_with_env(brew_bin)
+        .args(["services", "list", "--json"])
+        .env("HOMEBREW_NO_AUTO_UPDATE", "1")
+        .env("HOMEBREW_NO_COLOR", "1")
+        .output()
+        .await?;
+    Ok(if out.status.success() {
+        parse_services_json(&String::from_utf8_lossy(&out.stdout))
+    } else {
+        Vec::new()
+    })
+}
+
+pub async fn get_brew_services() -> Vec<BrewService> {
+    let Some(brew_bin) = find_brew() else {
+        return Vec::new();
+    };
+    list_services(&brew_bin).await.unwrap_or_default()
+}
+
 #[tauri::command]
 pub async fn get_brew_overview() -> BrewOverview {
     let Some(brew_bin) = find_brew() else {
@@ -159,28 +180,14 @@ pub async fn get_brew_overview() -> BrewOverview {
         cmd.output().await
     };
 
-    let svc_fut = async {
-        let mut cmd = command_with_env(&brew_bin);
-        cmd.args(["services", "list", "--json"])
-            .env("HOMEBREW_NO_AUTO_UPDATE", "1")
-            .env("HOMEBREW_NO_COLOR", "1");
-        cmd.output().await
-    };
-
     let cache_fut = tokio::task::spawn_blocking(|| {
         let cache_dir = home_dir().join("Library/Caches/Homebrew");
         dir_size_bytes(&cache_dir)
     });
 
-    let (info_res, svc_res, cache_res) = tokio::join!(info_fut, svc_fut, cache_fut);
+    let (info_res, svc_res, cache_res) = tokio::join!(info_fut, list_services(&brew_bin), cache_fut);
     let cache_size_bytes = cache_res.unwrap_or(0);
-
-    let services = match svc_res {
-        Ok(out) if out.status.success() => {
-            parse_services_json(&String::from_utf8_lossy(&out.stdout))
-        }
-        _ => Vec::new(),
-    };
+    let services = svc_res.unwrap_or_default();
 
     let mut formulae = Vec::new();
     let mut casks = Vec::new();
@@ -397,15 +404,7 @@ pub async fn control_brew_service(name: String, action: String) -> Result<Vec<Br
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
 
-    let mut list_cmd = command_with_env(&brew_bin);
-    list_cmd
-        .args(["services", "list", "--json"])
-        .env("HOMEBREW_NO_AUTO_UPDATE", "1")
-        .env("HOMEBREW_NO_COLOR", "1");
-    let list_out = list_cmd.output().await.map_err(|e| e.to_string())?;
-    Ok(parse_services_json(&String::from_utf8_lossy(
-        &list_out.stdout,
-    )))
+    list_services(&brew_bin).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

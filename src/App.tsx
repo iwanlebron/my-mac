@@ -20,27 +20,44 @@ import { SettingsView } from "./views/SettingsView";
 
 type TabId = "hardware" | "network" | "homebrew" | "docker" | "ai";
 
+// Only monitoring tabs subscribe to live samples. Rust retains the last 60 while away.
+function MonitorView({ tab }: { tab: "hardware" | "network" }) {
+  const [history, setHistory] = useState<SystemSnapshot[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const unlisten = listen<SystemSnapshot>("metrics://tick", ({ payload }) => {
+      if (!active) return;
+      setHistory((prev) => prev.at(-1)?.timestamp_ms === payload.timestamp_ms
+        ? prev : [...prev.slice(-59), payload]);
+    });
+    unlisten.then(async () => {
+      if (!active) return;
+      const samples = await invoke<SystemSnapshot[]>("get_metrics_history");
+      if (!active || !samples.length) return;
+      // Preserve ticks that arrived while the history was in transit.
+      const latest = samples[samples.length - 1].timestamp_ms;
+      setHistory((prev) => [...samples, ...prev.filter((s) => s.timestamp_ms > latest)].slice(-60));
+    }).catch(() => {});
+
+    return () => {
+      active = false;
+      unlisten.then((off) => off()).catch(() => {});
+    };
+  }, []);
+
+  return tab === "hardware" ? <HardwareView history={history} /> : <NetworkView history={history} />;
+}
+
 const MainLayout: React.FC = () => {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<TabId>("hardware");
-  const [history, setHistory] = useState<SystemSnapshot[]>([]);
 
   useEffect(() => {
     document.documentElement.removeAttribute("data-theme");
     invoke("set_window_theme", { theme: "system" }).catch(() => {});
 
-    invoke<SystemSnapshot[]>("get_metrics_history")
-      .then(setHistory)
-      .catch(() => {});
-
-    const u1 = listen<SystemSnapshot>("metrics://tick", (ev) => {
-      setHistory((prev) => {
-        const next = [...prev, ev.payload];
-        return next.length > 60 ? next.slice(next.length - 60) : next;
-      });
-    });
-
-    const u2 = listen<string>("app://navigate", (ev) => {
+    const unlisten = listen<string>("app://navigate", (ev) => {
       const target = ev.payload as TabId;
       if (["hardware", "network", "homebrew", "docker", "ai"].includes(target)) {
         setActiveTab(target);
@@ -48,8 +65,7 @@ const MainLayout: React.FC = () => {
     });
 
     return () => {
-      u1.then((f) => f());
-      u2.then((f) => f());
+      unlisten.then((off) => off()).catch(() => {});
     };
   }, []);
 
@@ -175,8 +191,7 @@ const MainLayout: React.FC = () => {
         </header>
 
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          {activeTab === "hardware" && <HardwareView history={history} />}
-          {activeTab === "network" && <NetworkView history={history} />}
+          {(activeTab === "hardware" || activeTab === "network") && <MonitorView tab={activeTab} />}
           {activeTab === "homebrew" && <HomebrewView />}
           {activeTab === "docker" && <DockerView />}
           {activeTab === "ai" && <AiUsageView />}

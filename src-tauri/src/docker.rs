@@ -1,7 +1,6 @@
 use crate::i18n::{tr, tr_format};
 use crate::env_path::{command_with_env, resolve_binary};
 use serde::Serialize;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,6 +18,12 @@ pub struct DockerContainer {
     pub ports: String,
     pub created: String,
     pub compose_project: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DockerStats {
+    pub id: String,
+    pub name: String,
     pub cpu_perc: Option<String>,
     pub mem_usage: Option<String>,
     pub mem_perc: Option<String>,
@@ -59,19 +64,28 @@ pub struct DockerDiskUsage {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct DockerOverview {
+pub struct DockerEngine {
+    #[serde(skip)]
+    binary: Option<PathBuf>,
     pub has_docker: bool,
     pub has_orbstack: bool,
     pub has_docker_desktop: bool,
     pub running: bool,
     pub engine_name: String,
     pub server_version: String,
+    pub running_count: u64,
+    pub total: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DockerOverview {
+    #[serde(flatten)]
+    pub engine: DockerEngine,
     pub containers: Vec<DockerContainer>,
     pub compose_projects: Vec<DockerComposeProject>,
     pub images: Vec<DockerImage>,
     pub volumes: Vec<DockerVolume>,
-    pub disk_usage: Vec<DockerDiskUsage>,
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -161,7 +175,7 @@ fn extract_compose_project(labels: &str) -> Option<String> {
 
 async fn run_docker_cmd(docker: &Path, args: &[&str], timeout_secs: u64) -> Option<String> {
     let mut cmd = command_with_env(docker);
-    cmd.args(args);
+    cmd.args(args).kill_on_drop(true);
     let res = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output()).await;
     match res {
         Ok(Ok(out)) if out.status.success() => {
@@ -171,86 +185,69 @@ async fn run_docker_cmd(docker: &Path, args: &[&str], timeout_secs: u64) -> Opti
     }
 }
 
+pub async fn get_docker_engine() -> DockerEngine {
+    let binary = find_docker();
+    let has_orbstack = find_orb().is_some() || Path::new("/Applications/OrbStack.app").exists();
+    let info = match &binary {
+        Some(docker) => run_docker_cmd(docker, &["info", "--format", "json"], 4)
+            .await
+            .and_then(|raw| serde_json::from_str(&raw).ok()),
+        None => None,
+    };
+    engine_status(binary, has_orbstack, info)
+}
+
+fn engine_status(
+    binary: Option<PathBuf>,
+    has_orbstack: bool,
+    info: Option<serde_json::Value>,
+) -> DockerEngine {
+    let has_docker = binary.is_some();
+    let running = info.is_some();
+    let info = info.unwrap_or_default();
+    let os = val_str(&info, "OperatingSystem");
+    let engine_name = match (has_docker, running, has_orbstack) {
+        (false, _, _) => "Not Installed",
+        (_, false, true) => "OrbStack (Stopped)",
+        (_, false, false) => "Docker (Stopped)",
+        _ if !os.is_empty() => &os,
+        (_, true, true) => "OrbStack",
+        _ => "Docker Engine",
+    };
+    DockerEngine {
+        binary,
+        has_docker,
+        has_orbstack,
+        has_docker_desktop: Path::new("/Applications/Docker.app").exists(),
+        running,
+        engine_name: engine_name.to_string(),
+        server_version: val_str(&info, "ServerVersion"),
+        running_count: info["ContainersRunning"].as_u64().unwrap_or_default(),
+        total: info["Containers"].as_u64().unwrap_or_default(),
+        error: (!has_docker).then(|| tr("未检测到 docker CLI", "Docker CLI not detected").to_string()),
+    }
+}
+
 #[tauri::command]
 pub async fn get_docker_overview() -> DockerOverview {
-    let docker_bin = find_docker();
-    let has_orbstack = find_orb().is_some() || Path::new("/Applications/OrbStack.app").exists();
-    let has_docker_desktop = Path::new("/Applications/Docker.app").exists();
-
-    let Some(docker) = docker_bin else {
+    let engine = get_docker_engine().await;
+    let Some(docker) = engine.binary.as_deref().filter(|_| engine.running) else {
         return DockerOverview {
-            has_docker: false,
-            has_orbstack,
-            has_docker_desktop,
-            running: false,
-            engine_name: "Not Installed".to_string(),
-            server_version: String::new(),
+            engine,
             containers: Vec::new(),
             compose_projects: Vec::new(),
             images: Vec::new(),
             volumes: Vec::new(),
-            disk_usage: Vec::new(),
-            error: Some(tr("未检测到 docker CLI", "Docker CLI not detected").to_string()),
         };
     };
 
-    let info_raw = run_docker_cmd(&docker, &["info", "--format", "json"], 4).await;
-    let Some(info_str) = info_raw else {
-        return DockerOverview {
-            has_docker: true,
-            has_orbstack,
-            has_docker_desktop,
-            running: false,
-            engine_name: if has_orbstack {
-                "OrbStack (Stopped)".to_string()
-            } else {
-                "Docker (Stopped)".to_string()
-            },
-            server_version: String::new(),
-            containers: Vec::new(),
-            compose_projects: Vec::new(),
-            images: Vec::new(),
-            volumes: Vec::new(),
-            disk_usage: Vec::new(),
-            error: None,
-        };
-    };
-
-    let info_json = serde_json::from_str::<serde_json::Value>(&info_str).unwrap_or_default();
-    let server_version = val_str(&info_json, "ServerVersion");
-    let os_name = val_str(&info_json, "OperatingSystem");
-    let engine_name = if os_name.is_empty() {
-        if has_orbstack {
-            "OrbStack".to_string()
-        } else {
-            "Docker Engine".to_string()
-        }
-    } else {
-        os_name
-    };
-
-    let (ps_raw, stats_raw, compose_raw, images_raw, volumes_raw, df_raw) = tokio::join!(
-        run_docker_cmd(&docker, &["ps", "-a", "--format", "json"], 6),
-        run_docker_cmd(&docker, &["stats", "--no-stream", "--format", "json"], 6),
-        run_docker_cmd(&docker, &["compose", "ls", "--all", "--format", "json"], 6),
-        run_docker_cmd(&docker, &["images", "--format", "json"], 6),
-        run_docker_cmd(&docker, &["volume", "ls", "--format", "json"], 6),
-        run_docker_cmd(&docker, &["system", "df", "--format", "json"], 8),
+    // The UI can render and control containers without waiting for stats or disk usage.
+    let (ps_raw, compose_raw, images_raw, volumes_raw) = tokio::join!(
+        run_docker_cmd(docker, &["ps", "-a", "--format", "json"], 6),
+        run_docker_cmd(docker, &["compose", "ls", "--all", "--format", "json"], 6),
+        run_docker_cmd(docker, &["images", "--format", "json"], 6),
+        run_docker_cmd(docker, &["volume", "ls", "--format", "json"], 6),
     );
-
-    let mut stats_map: HashMap<String, serde_json::Value> = HashMap::new();
-    if let Some(s) = stats_raw {
-        for item in parse_ndjson_or_array(&s) {
-            let id = val_str(&item, "ID");
-            let name = val_str(&item, "Name");
-            if !id.is_empty() {
-                stats_map.insert(id, item.clone());
-            }
-            if !name.is_empty() {
-                stats_map.insert(name, item);
-            }
-        }
-    }
 
     let containers = ps_raw
         .map(|s| {
@@ -260,7 +257,6 @@ pub async fn get_docker_overview() -> DockerOverview {
                     let id = val_str(&c, "ID");
                     let name = val_str(&c, "Names");
                     let labels = val_str(&c, "Labels");
-                    let st = stats_map.get(&id).or_else(|| stats_map.get(&name));
                     DockerContainer {
                         id,
                         name,
@@ -270,11 +266,6 @@ pub async fn get_docker_overview() -> DockerOverview {
                         ports: val_str(&c, "Ports"),
                         created: val_str(&c, "RunningFor"),
                         compose_project: extract_compose_project(&labels),
-                        cpu_perc: st.map(|x| val_str(x, "CPUPerc")),
-                        mem_usage: st.map(|x| val_str(x, "MemUsage")),
-                        mem_perc: st.map(|x| val_str(x, "MemPerc")),
-                        net_io: st.map(|x| val_str(x, "NetIO")),
-                        block_io: st.map(|x| val_str(x, "BlockIO")),
                     }
                 })
                 .collect()
@@ -322,35 +313,51 @@ pub async fn get_docker_overview() -> DockerOverview {
         })
         .unwrap_or_default();
 
-    let disk_usage = df_raw
-        .map(|s| {
-            parse_ndjson_or_array(&s)
-                .into_iter()
-                .map(|d| DockerDiskUsage {
-                    kind: val_str(&d, "Type"),
-                    total_count: val_str(&d, "TotalCount"),
-                    active: val_str(&d, "Active"),
-                    size: val_str(&d, "Size"),
-                    reclaimable: val_str(&d, "Reclaimable"),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
     DockerOverview {
-        has_docker: true,
-        has_orbstack,
-        has_docker_desktop,
-        running: true,
-        engine_name,
-        server_version,
+        engine,
         containers,
         compose_projects,
         images,
         volumes,
-        disk_usage,
-        error: None,
     }
+}
+
+#[tauri::command]
+pub async fn get_docker_stats() -> Vec<DockerStats> {
+    let Some(docker) = find_docker() else {
+        return Vec::new();
+    };
+    let raw = run_docker_cmd(&docker, &["stats", "--no-stream", "--format", "json"], 6).await;
+    parse_ndjson_or_array(raw.as_deref().unwrap_or_default())
+        .into_iter()
+        .map(|item| DockerStats {
+            id: val_str(&item, "ID"),
+            name: val_str(&item, "Name"),
+            cpu_perc: Some(val_str(&item, "CPUPerc")),
+            mem_usage: Some(val_str(&item, "MemUsage")),
+            mem_perc: Some(val_str(&item, "MemPerc")),
+            net_io: Some(val_str(&item, "NetIO")),
+            block_io: Some(val_str(&item, "BlockIO")),
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn get_docker_disk_usage() -> Vec<DockerDiskUsage> {
+    let Some(docker) = find_docker() else {
+        return Vec::new();
+    };
+    let raw = run_docker_cmd(&docker, &["system", "df", "--format", "json"], 8).await;
+    parse_ndjson_or_array(raw.as_deref().unwrap_or_default())
+        .into_iter()
+        .map(|d| DockerDiskUsage {
+            kind: val_str(&d, "Type"),
+            total_count: val_str(&d, "TotalCount"),
+            active: val_str(&d, "Active"),
+            size: val_str(&d, "Size"),
+            reclaimable: val_str(&d, "Reclaimable"),
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -699,4 +706,46 @@ pub async fn prune_docker(scope: String) -> Result<String, String> {
         _ => return Err(tr("不支持的清理范围", "Unsupported cleanup scope").to_string()),
     };
     Ok(output_text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_info_supplies_tray_counts_without_listing_containers() {
+        let engine = engine_status(
+            Some(PathBuf::from("docker")),
+            false,
+            Some(serde_json::json!({
+                "Containers": 9,
+                "ContainersRunning": 3,
+                "ServerVersion": "29.0",
+                "OperatingSystem": "OrbStack"
+            })),
+        );
+        assert!(engine.running);
+        assert_eq!((engine.running_count, engine.total), (3, 9));
+        assert_eq!(engine.engine_name, "OrbStack");
+        let overview = DockerOverview {
+            engine,
+            containers: vec![],
+            compose_projects: vec![],
+            images: vec![],
+            volumes: vec![],
+        };
+        let json = serde_json::to_value(overview).unwrap();
+        assert_eq!(json["server_version"], "29.0");
+        assert_eq!(json["running"], true);
+        assert!(json.get("binary").is_none());
+    }
+
+    #[test]
+    fn missing_cli_and_stopped_engine_remain_distinct() {
+        let missing = engine_status(None, false, None);
+        assert!(!missing.running && !missing.has_docker && missing.error.is_some());
+        let stopped = engine_status(Some(PathBuf::from("docker")), true, None);
+        assert!(!stopped.running && stopped.has_docker && stopped.error.is_none());
+        assert_eq!(stopped.engine_name, "OrbStack (Stopped)");
+    }
 }

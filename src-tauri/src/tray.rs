@@ -10,18 +10,10 @@ use crate::metrics::{format_bytes_human, format_speed_human, SystemSnapshot};
 
 pub const MAIN_TRAY_ID: &str = "main-tray";
 
-#[derive(Clone)]
-struct DevStatus {
-    services: Vec<crate::brew::BrewService>,
-    engine: String,
-    running: bool,
-    running_count: usize,
-    total: usize,
-}
-
 pub struct TrayMenuState {
     localize: Box<dyn Fn() + Send + Sync>,
-    dev: Mutex<Option<DevStatus>>,
+    services: Mutex<Option<Vec<crate::brew::BrewService>>>,
+    docker: Mutex<Option<crate::docker::DockerEngine>>,
     quotas: Mutex<Option<crate::ai_usage::AiQuotasResponse>>,
     pub cpu_item: MenuItem<Wry>,
     pub mem_item: MenuItem<Wry>,
@@ -220,8 +212,11 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
                     let name = svc_name.to_string();
                     let handle = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        let _ = crate::brew::control_brew_service(name, action).await;
-                        refresh_tray_dev_status(handle, false).await;
+                        let services = match crate::brew::control_brew_service(name, action).await {
+                            Ok(services) => services,
+                            Err(_) => crate::brew::get_brew_services().await,
+                        };
+                        update_services(&handle, services);
                     });
                 }
                 return;
@@ -240,20 +235,20 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
                 "ai_refresh" => {
                     let handle = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        refresh_tray_dev_status(handle, true).await;
+                        refresh_quotas(&handle, true).await;
                     });
                 }
                 "docker_toggle" => {
                     let handle = app.clone();
                     let is_running = app
                         .try_state::<Arc<TrayMenuState>>()
-                        .and_then(|s| s.dev.lock().ok()?.as_ref().map(|d| d.running))
+                        .and_then(|s| s.docker.lock().ok()?.as_ref().map(|d| d.running))
                         .unwrap_or(false);
                     let action = if is_running { "stop" } else { "start" }.to_string();
                     tauri::async_runtime::spawn(async move {
                         let _ = crate::docker::control_docker_engine(action).await;
                         tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
-                        refresh_tray_dev_status(handle, false).await;
+                        refresh_docker(&handle).await;
                     });
                 }
                 "open_main" => open_main_tab(app, None),
@@ -266,7 +261,8 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
 
     let state = Arc::new(TrayMenuState {
         localize: Box::new(localize),
-        dev: Mutex::new(None),
+        services: Mutex::new(None),
+        docker: Mutex::new(None),
         quotas: Mutex::new(None),
         cpu_item,
         mem_item,
@@ -368,39 +364,36 @@ pub fn update_tray_hardware(state: &TrayMenuState, snap: &SystemSnapshot) {
     let _ = state.net_item.set_text(net_txt);
 }
 
-pub async fn refresh_tray_dev_status(app: AppHandle, force_ai: bool) {
-    let Some(tray_state) = app.try_state::<Arc<TrayMenuState>>() else {
-        return;
-    };
-
-    // 1. Brew Services & Docker concurrently
-    let (brew_ov, docker_ov) = tokio::join!(
-        crate::brew::get_brew_overview(),
-        crate::docker::get_docker_overview(),
+pub async fn refresh_tray_dev_status(app: &AppHandle) {
+    tokio::join!(
+        async { update_services(app, crate::brew::get_brew_services().await) },
+        refresh_docker(app),
+        refresh_quotas(app, false),
     );
+}
 
-    let status = DevStatus {
-        services: brew_ov.services,
-        engine: docker_ov.engine_name,
-        running: docker_ov.running,
-        running_count: docker_ov
-            .containers
-            .iter()
-            .filter(|c| c.state == "running")
-            .count(),
-        total: docker_ov.containers.len(),
-    };
-    // Keep each submenu rebuild together with respect to language changes.
-    let state = Arc::clone(&tray_state);
+fn update_services(app: &AppHandle, services: Vec<crate::brew::BrewService>) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        render_dev(&handle, &state, &status);
-        *state.dev.lock().unwrap() = Some(status);
+        let state = handle.state::<Arc<TrayMenuState>>();
+        render_services(&handle, &state, &services);
+        *state.services.lock().unwrap() = Some(services);
     });
+}
 
+async fn refresh_docker(app: &AppHandle) {
+    let engine = crate::docker::get_docker_engine().await;
+    let state = Arc::clone(&app.state::<Arc<TrayMenuState>>());
+    let _ = app.run_on_main_thread(move || {
+        render_docker(&state, &engine);
+        *state.docker.lock().unwrap() = Some(engine);
+    });
+}
+
+async fn refresh_quotas(app: &AppHandle, force_ai: bool) {
     if let Some(ai_state) = app.try_state::<Arc<AiUsageState>>() {
         if let Ok(q) = crate::ai_usage::get_ai_quotas(ai_state, force_ai).await {
-            let state = Arc::clone(&tray_state);
+            let state = Arc::clone(&app.state::<Arc<TrayMenuState>>());
             let _ = app.run_on_main_thread(move || {
                 render_quotas(&state, &q);
                 *state.quotas.lock().unwrap() = Some(q);
@@ -413,10 +406,14 @@ pub async fn refresh_tray_dev_status(app: AppHandle, force_ai: bool) {
 pub fn update_language(app: &AppHandle) {
     let state = app.state::<Arc<TrayMenuState>>();
     localize_menu(&state);
-    let dev = state.dev.lock().unwrap().clone();
+    let services = state.services.lock().unwrap().clone();
+    let docker = state.docker.lock().unwrap().clone();
     let quotas = state.quotas.lock().unwrap().clone();
-    if let Some(status) = dev {
-        render_dev(app, &state, &status);
+    if let Some(services) = services {
+        render_services(app, &state, &services);
+    }
+    if let Some(engine) = docker {
+        render_docker(&state, &engine);
     }
     if let Some(q) = quotas {
         render_quotas(&state, &q);
@@ -434,7 +431,7 @@ pub fn update_language(app: &AppHandle) {
 
 fn localize_menu(state: &TrayMenuState) {
     (state.localize)();
-    if state.dev.lock().unwrap().is_none() {
+    if state.docker.lock().unwrap().is_none() {
         let _ = state.docker_status_item.set_text(tr(
             "Docker / OrbStack: 检测中...",
             "Docker / OrbStack: Checking…",
@@ -454,14 +451,14 @@ fn localize_menu(state: &TrayMenuState) {
     }
 }
 
-fn render_dev(app: &AppHandle, tray_state: &TrayMenuState, status: &DevStatus) {
+fn render_services(app: &AppHandle, tray_state: &TrayMenuState, services: &[crate::brew::BrewService]) {
     // Update Brew Services submenu
     if let Ok(existing) = tray_state.brew_submenu.items() {
         for _ in 0..existing.len() {
             let _ = tray_state.brew_submenu.remove_at(0);
         }
     }
-    if status.services.is_empty() {
+    if services.is_empty() {
         if let Ok(empty_item) = MenuItem::with_id(
             app,
             "brew_empty",
@@ -472,7 +469,7 @@ fn render_dev(app: &AppHandle, tray_state: &TrayMenuState, status: &DevStatus) {
             let _ = tray_state.brew_submenu.append(&empty_item);
         }
     } else {
-        for svc in status.services.iter().take(12) {
+        for svc in services.iter().take(12) {
             let running = svc.status == "started";
             let dot = if running { "●" } else { "○" };
             let hint = if running {
@@ -500,13 +497,14 @@ fn render_dev(app: &AppHandle, tray_state: &TrayMenuState, status: &DevStatus) {
         let _ = tray_state.brew_submenu.append(&sep);
         let _ = tray_state.brew_submenu.append(&open_brew);
     }
+}
 
-    // Update Docker submenu
+fn render_docker(tray_state: &TrayMenuState, status: &crate::docker::DockerEngine) {
     if status.running {
         let _ = tray_state.docker_status_item.set_text(tr_format!(
             "● {} 运行中 ({} / {} 容器)",
             "● {} running ({} / {} containers)",
-            status.engine,
+            status.engine_name,
             status.running_count,
             status.total
         ));
@@ -516,7 +514,7 @@ fn render_dev(app: &AppHandle, tray_state: &TrayMenuState, status: &DevStatus) {
     } else {
         let _ = tray_state
             .docker_status_item
-            .set_text(format!("○ {}", status.engine));
+            .set_text(format!("○ {}", status.engine_name));
         let _ = tray_state
             .docker_toggle_item
             .set_text(tr("启动容器引擎", "Start Engine"));

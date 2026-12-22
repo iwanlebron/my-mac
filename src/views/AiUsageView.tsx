@@ -1,5 +1,7 @@
 import { useI18n } from "../i18n";
 import React, { useEffect, useState } from "react";
+import { createRead } from "../utils/read";
+import { useRead } from "../utils/useRead";
 import { invoke } from "@tauri-apps/api/core";
 import { Bot, Clock, Link2, RefreshCw, Sparkles, Zap } from "lucide-react";
 import { AiQuotasResponse, AiTokenAnalytics } from "../types";
@@ -26,12 +28,12 @@ function QuotaStatus({ quota, loading, label }: {
   );
 }
 
+const analyticsRead = createRead(() => invoke<AiTokenAnalytics>("get_ai_token_analytics"), 30_000);
+
 export const AiUsageView: React.FC = () => {
   const { t, locale, count } = useI18n();
   const [quotas, setQuotas] = useState<AiQuotasResponse | null>(null);
-  const [analytics, setAnalytics] = useState<AiTokenAnalytics | null>(null);
   const [loadingQuotas, setLoadingQuotas] = useState(true);
-  const [loadingAnalytics, setLoadingAnalytics] = useState(true);
   const [period, setPeriod] = useState<"today" | "7d" | "30d" | "all">("7d");
   const [toast, setToast] = useState<string | null>(null);
 
@@ -47,20 +49,11 @@ export const AiUsageView: React.FC = () => {
     }
   };
 
-  const loadAnalytics = async () => {
-    setLoadingAnalytics(true);
-    try {
-      const a = await invoke<AiTokenAnalytics>("get_ai_token_analytics");
-      setAnalytics(a);
-    } catch (e) {
-      setToast(`${t("读取本地 Token 统计失败:")} ${e}`);
-    } finally {
-      setLoadingAnalytics(false);
-    }
-  };
+  const { data: analytics, loading: loadingAnalytics, refresh: loadAnalytics } = useRead(
+    analyticsRead, (e) => setToast(`${t("读取本地 Token 统计失败:")} ${e}`),
+  );
 
   useEffect(() => {
-    loadAnalytics();
     let active = true;
     invoke<AiQuotasResponse>("get_cached_ai_quotas")
       .catch(() => null)

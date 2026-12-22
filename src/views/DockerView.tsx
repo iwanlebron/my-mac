@@ -1,5 +1,7 @@
 import { useI18n } from "../i18n";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createRead } from "../utils/read";
+import { useRead } from "../utils/useRead";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -19,43 +21,60 @@ import {
   Terminal,
   Trash2,
 } from "lucide-react";
-import { DockerLogEvent, DockerOverview } from "../types";
-import { TerminalDrawer } from "../components/TerminalDrawer";
+import { DockerDiskUsage, DockerLogEvent, DockerOverview, DockerStats } from "../types";
+import { TerminalDrawer, type TerminalHandle } from "../components/TerminalDrawer";
 import { extractLocalhostPort } from "../utils/format";
+
+const overviewRead = createRead(() => invoke<DockerOverview>("get_docker_overview"));
 
 export const DockerView: React.FC = () => {
   const { t, count } = useI18n();
-  const [overview, setOverview] = useState<DockerOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<string | null>(null);
+  const { data: overview, loading, refresh: loadOverview } = useRead(
+    overviewRead, (e) => setToast(`${t("获取 Docker 状态失败:")} ${e}`),
+  );
   const [subTab, setSubTab] = useState<"containers" | "images" | "volumes">("containers");
   const [busy, setBusy] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const [pullName, setPullName] = useState("");
   const [confirmDeepPrune, setConfirmDeepPrune] = useState(false);
 
   const [logSource, setLogSource] = useState<{ type: "容器日志:" | "拉取镜像:"; name: string } | null>(null);
-  const [logLines, setLogLines] = useState<{ text: string; stream?: string }[]>([]);
+  const terminal = useRef<TerminalHandle>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const loadOverview = async () => {
-    setLoading(true);
-    try {
-      const data = await invoke<DockerOverview>("get_docker_overview");
-      setOverview(data);
-    } catch (e) {
-      setToast(`${t("获取 Docker 状态失败:")} ${e}`);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [stats, setStats] = useState<Map<string, DockerStats> | null>(null);
+  const [diskUsage, setDiskUsage] = useState<DockerDiskUsage[] | null>(null);
 
   useEffect(() => {
-    loadOverview();
+    if (!overview?.running) return;
+
+    let active = true;
+    setDiskUsage(null);
+    setStats(null);
+    invoke<DockerDiskUsage[]>("get_docker_disk_usage")
+      .then((usage) => { if (active) setDiskUsage(usage); })
+      .catch(() => { if (active) setDiskUsage([]); });
+
+    if (overview.containers.some((c) => c.state === "running" || c.state === "paused")) {
+      invoke<DockerStats[]>("get_docker_stats").then((rows) => {
+        if (!active) return;
+        const byContainer = new Map<string, DockerStats>();
+        for (const row of rows) {
+          if (row.id) byContainer.set(row.id, row);
+          if (row.name) byContainer.set(row.name, row);
+        }
+        setStats(byContainer);
+      }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [overview]);
+
+  useEffect(() => {
     const u1 = listen<DockerLogEvent>("docker://log", (ev) => {
-      setLogLines((prev) => [...prev.slice(-400), { text: ev.payload.line }]);
+      terminal.current?.append(ev.payload.line);
     });
     const u2 = listen<DockerLogEvent>("docker://pull-log", (ev) => {
-      setLogLines((prev) => [...prev.slice(-400), { text: ev.payload.line }]);
+      terminal.current?.append(ev.payload.line);
       if (ev.payload.done) {
         setBusy(null);
         loadOverview();
@@ -108,12 +127,12 @@ export const DockerView: React.FC = () => {
 
   const handleOpenLogs = async (container: string) => {
     setLogSource({ type: "容器日志:", name: container });
-    setLogLines([{ text: `${t("正在连接")} ${container} ${t("实时日志流...")}`, stream: "meta" }]);
+    terminal.current?.reset(`${t("正在连接")} ${container} ${t("实时日志流...")}`);
     setDrawerOpen(true);
     try {
       await invoke("start_docker_logs", { container });
     } catch (e) {
-      setLogLines((prev) => [...prev, { text: `${t("错误:")} ${e}`, stream: "stderr" }]);
+      terminal.current?.append(`${t("错误:")} ${e}`, "stderr");
     }
   };
 
@@ -127,7 +146,7 @@ export const DockerView: React.FC = () => {
     if (!pullName.trim()) return;
     setBusy("pull");
     setLogSource({ type: "拉取镜像:", name: pullName.trim() });
-    setLogLines([{ text: `$ docker pull ${pullName.trim()}`, stream: "meta" }]);
+    terminal.current?.reset(`$ docker pull ${pullName.trim()}`);
     setDrawerOpen(true);
     try {
       await invoke("pull_docker_image", { image: pullName.trim() });
@@ -180,7 +199,7 @@ export const DockerView: React.FC = () => {
               )}
             </div>
             <div className="text-[11px] text-[var(--mac-text-secondary)] tabular-nums">
-              {overview?.running
+              {!overview && loading ? t("正在检测容器引擎...") : overview?.running
                 ? `${t("运行中容器")} ${runningCount} / ${overview.containers.length} · ${t("镜像")} ${overview.images.length} · ${t("数据卷")} ${overview.volumes.length}`
                 : t("容器引擎当前未启动")}
             </div>
@@ -198,11 +217,11 @@ export const DockerView: React.FC = () => {
               <Power className="w-3.5 h-3.5" /> {t("停止引擎")}
             </button>
           ) : (
-            <button onClick={() => handleEngine("start")} disabled={!!busy} className="mac-btn-primary">
+            <button onClick={() => handleEngine("start")} disabled={!!busy || loading} className="mac-btn-primary">
               <Play className="w-3.5 h-3.5 fill-current" /> {t("启动")} {overview?.has_orbstack ? "OrbStack" : "Docker"}
             </button>
           )}
-          <button onClick={loadOverview} className="mac-btn-secondary">
+          <button onClick={loadOverview} disabled={loading} className="mac-btn-secondary">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> {t("刷新")}
           </button>
         </div>
@@ -221,7 +240,12 @@ export const DockerView: React.FC = () => {
       )}
 
       {/* Disk Usage & Safe Prune Strip */}
-      {overview?.running && overview.disk_usage.length > 0 && (
+      {overview?.running && !diskUsage && (
+        <div className="mac-card h-40 flex items-center justify-center text-xs text-[var(--mac-text-secondary)]">
+          {t("正在读取 Docker 磁盘用量...")}
+        </div>
+      )}
+      {overview?.running && diskUsage && diskUsage.length > 0 && (
         <div className="mac-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--mac-text)]">
@@ -255,7 +279,7 @@ export const DockerView: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-4 gap-3">
-            {overview.disk_usage.map((df) => (
+            {diskUsage.map((df) => (
               <div key={df.kind} className="mac-subcard p-3">
                 <div className="flex items-center justify-between text-[11px] text-[var(--mac-text-secondary)]">
                   <span>{df.kind}</span>
@@ -364,6 +388,7 @@ export const DockerView: React.FC = () => {
                 ) : (
                   overview.containers.map((c) => {
                     const isUp = c.state === "running";
+                    const usage = stats?.get(c.id) ?? stats?.get(c.name);
                     const port = extractLocalhostPort(c.ports);
                     return (
                       <div key={c.id} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--mac-hover)]">
@@ -388,8 +413,8 @@ export const DockerView: React.FC = () => {
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-[var(--mac-text-secondary)] tabular-nums">
                             <span>{c.status}</span>
-                            {c.cpu_perc && <span style={{ color: "var(--mac-green)" }}>CPU {c.cpu_perc}</span>}
-                            {c.mem_usage && <span style={{ color: "var(--mac-accent)" }}>MEM {c.mem_usage}</span>}
+                            {usage?.cpu_perc && <span style={{ color: "var(--mac-green)" }}>CPU {usage.cpu_perc}</span>}
+                            {usage?.mem_usage && <span style={{ color: "var(--mac-accent)" }}>MEM {usage.mem_usage}</span>}
                             {port && (
                               <button
                                 onClick={() => invoke("open_external_url", { url: `http://localhost:${port}` })}
@@ -562,10 +587,9 @@ export const DockerView: React.FC = () => {
 
       <TerminalDrawer
         title={logSource ? `${t(logSource.type)} ${logSource.name}` : t("Docker 日志")}
-        lines={logLines}
+        ref={terminal}
         open={drawerOpen}
         onClose={handleCloseDrawer}
-        onClear={() => setLogLines([])}
       />
     </div>
   );

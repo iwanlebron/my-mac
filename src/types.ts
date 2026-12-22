@@ -191,6 +191,11 @@ export interface DockerContainer {
   ports: string;
   created: string;
   compose_project: string | null;
+}
+
+export interface DockerStats {
+  id: string;
+  name: string;
   cpu_perc: string | null;
   mem_usage: string | null;
   mem_perc: string | null;
@@ -233,11 +238,12 @@ export interface DockerOverview {
   running: boolean;
   engine_name: string;
   server_version: string;
+  running_count: number;
+  total: number;
   containers: DockerContainer[];
   compose_projects: DockerComposeProject[];
   images: DockerImage[];
   volumes: DockerVolume[];
-  disk_usage: DockerDiskUsage[];
   error: string | null;
 }
 

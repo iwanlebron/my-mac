@@ -163,6 +163,8 @@ pub fn run() {
             brew::run_brew_task,
             brew::export_brewfile,
             docker::get_docker_overview,
+            docker::get_docker_stats,
+            docker::get_docker_disk_usage,
             docker::control_docker_engine,
             docker::control_docker_container,
             docker::control_compose_project,
@@ -210,34 +212,47 @@ pub fn run() {
             let handle = app.handle().clone();
             let state = Arc::clone(&metrics_for_loop);
             let tray_for_loop = Arc::clone(&tray_state);
-            tauri::async_runtime::spawn(async move {
-                let mut sampler = HardwareSampler::new();
-                tokio::time::sleep(Duration::from_millis(250)).await;
-                loop {
-                    let snap = sampler.sample();
-                    state.push_snapshot(snap.clone());
+            // Process scans, IOKit and system_profiler are blocking. Keep them off the
+            // async workers that service UI commands and subprocess output.
+            std::thread::Builder::new()
+                .name("hardware-sampler".into())
+                .spawn(move || {
+                    let start = std::time::Instant::now();
+                    let mut sampler = HardwareSampler::new();
+                    // CPU sampling starts during construction, before the battery probe.
+                    std::thread::sleep(Duration::from_millis(250).saturating_sub(start.elapsed()));
+                    loop {
+                        let snap = sampler.sample();
+                        state.push_snapshot(snap.clone());
+                        let _ = handle.emit("metrics://tick", &snap);
 
-                    let cfg = state
-                        .tray_config
-                        .lock()
-                        .map(|c| c.clone())
-                        .unwrap_or_default();
-                    let title = format_tray_title(&snap, &cfg);
-                    if let Some(t) = handle.tray_by_id(tray::MAIN_TRAY_ID) {
-                        let _ = t.set_title(Some(&title));
+                        let tray_state = Arc::clone(&tray_for_loop);
+                        let app = handle.clone();
+                        // Read the latest display setting when the main thread applies the update.
+                        let update = handle.run_on_main_thread(move || {
+                            if let Some(t) = app.tray_by_id(tray::MAIN_TRAY_ID) {
+                                let metrics = app.state::<Arc<MetricsState>>();
+                                let cfg = metrics
+                                    .tray_config
+                                    .lock()
+                                    .map(|c| c.clone())
+                                    .unwrap_or_default();
+                                let _ = t.set_title(Some(&format_tray_title(&snap, &cfg)));
+                            }
+                            tray::update_tray_hardware(&tray_state, &snap);
+                        });
+                        if update.is_err() {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_secs(1));
                     }
-                    tray::update_tray_hardware(&tray_for_loop, &snap);
-                    let _ = handle.emit("metrics://tick", &snap);
-
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                }
-            });
+                })?;
 
             // Periodically sync AI quotas, Brew services & Docker status into native tray dropdown
             let dev_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    tray::refresh_tray_dev_status(dev_handle.clone(), false).await;
+                    tray::refresh_tray_dev_status(&dev_handle).await;
                     tokio::time::sleep(Duration::from_secs(90)).await;
                 }
             });

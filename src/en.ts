@@ -51,6 +51,8 @@ export const english = {
   "共": "Total of",
   "条本地会话": "local session",
   "各模型 Token 消耗排行": "Token usage by model",
+  "正在检测容器引擎...": "Checking container engine…",
+  "正在读取 Docker 磁盘用量...": "Loading Docker disk usage…",
   "Docker 日志": "Docker logs",
   "获取 Docker 状态失败:": "Could not load Docker status:",
   "引擎操作失败:": "Engine action failed:",

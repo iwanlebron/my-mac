@@ -1,5 +1,7 @@
 import { useI18n } from "../i18n";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createRead } from "../utils/read";
+import { useRead } from "../utils/useRead";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -22,13 +24,17 @@ import {
   Trash2,
 } from "lucide-react";
 import { BrewLogEvent, BrewOverview, BrewSearchResult, BrewService } from "../types";
-import { TerminalDrawer } from "../components/TerminalDrawer";
+import { TerminalDrawer, type TerminalHandle } from "../components/TerminalDrawer";
 import { formatBytes } from "../utils/format";
+
+const overviewRead = createRead(() => invoke<BrewOverview>("get_brew_overview"), 30_000);
 
 export const HomebrewView: React.FC = () => {
   const { t, count } = useI18n();
-  const [overview, setOverview] = useState<BrewOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<string | null>(null);
+  const { data: overview, loading, refresh: loadOverview, setData: setOverview } = useRead(
+    overviewRead, (e) => setToast(`${t("加载失败:")} ${e}`),
+  );
   const [subTab, setSubTab] = useState<"packages" | "services" | "search">("packages");
   const [filterMode, setFilterMode] = useState<"leaves" | "all" | "formulae" | "casks" | "outdated" | "pinned">("leaves");
   const [query, setQuery] = useState("");
@@ -37,27 +43,13 @@ export const HomebrewView: React.FC = () => {
   const [searching, setSearching] = useState(false);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [logs, setLogs] = useState<{ text: string; stream?: string }[]>([]);
+  const terminal = useRef<TerminalHandle>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const loadOverview = async () => {
-    setLoading(true);
-    try {
-      const data = await invoke<BrewOverview>("get_brew_overview");
-      setOverview(data);
-    } catch (e) {
-      setToast(`${t("加载失败:")} ${e}`);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   useEffect(() => {
-    loadOverview();
     const unlistenPromise = listen<BrewLogEvent>("brew://log", (ev) => {
       const payload = ev.payload;
-      setLogs((prev) => [...prev.slice(-400), { text: payload.line, stream: payload.stream }]);
+      terminal.current?.append(payload.line, payload.stream);
       if (payload.done) {
         setBusyAction(null);
         loadOverview();
@@ -69,6 +61,7 @@ export const HomebrewView: React.FC = () => {
   }, []);
 
   const runTask = async (action: string, pkg?: string, isCask?: boolean) => {
+    overviewRead.invalidate();
     setBusyAction(pkg ? `${action}:${pkg}` : action);
     setDrawerOpen(true);
     try {
@@ -78,7 +71,7 @@ export const HomebrewView: React.FC = () => {
         isCask: isCask ?? false,
       });
     } catch (e) {
-      setLogs((prev) => [...prev, { text: `${t("错误:")} ${e}`, stream: "stderr" }]);
+      terminal.current?.append(`${t("错误:")} ${e}`, "stderr");
       setBusyAction(null);
     }
   };
@@ -87,6 +80,7 @@ export const HomebrewView: React.FC = () => {
     setBusyAction(`svc:${name}`);
     try {
       const updated = await invoke<BrewService[]>("control_brew_service", { name, action });
+      overviewRead.invalidate();
       setOverview((prev) => (prev ? { ...prev, services: updated } : prev));
       setToast(`${t("服务")} ${name} ${t("已执行")} ${action}`);
     } catch (e) {
@@ -314,7 +308,7 @@ export const HomebrewView: React.FC = () => {
           </button>
         </div>
 
-        <button onClick={loadOverview} className="mac-btn-secondary">
+        <button onClick={loadOverview} disabled={loading || !!busyAction} className="mac-btn-secondary">
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> {t("刷新")}
         </button>
       </div>
@@ -483,7 +477,7 @@ export const HomebrewView: React.FC = () => {
                     {!isRunning ? (
                       <button
                         onClick={() => handleService(svc.name, "start")}
-                        disabled={!!busyAction}
+                        disabled={!!busyAction || loading}
                         className="mac-btn-primary py-1 px-2.5 text-[11px]"
                       >
                         <Play className="w-3 h-3 fill-current" /> {t("启动")}
@@ -492,7 +486,7 @@ export const HomebrewView: React.FC = () => {
                       <>
                         <button
                           onClick={() => handleService(svc.name, "restart")}
-                          disabled={!!busyAction}
+                          disabled={!!busyAction || loading}
                           className="mac-btn-secondary p-1.5"
                           title={t("重启")}
                         >
@@ -500,7 +494,7 @@ export const HomebrewView: React.FC = () => {
                         </button>
                         <button
                           onClick={() => handleService(svc.name, "stop")}
-                          disabled={!!busyAction}
+                          disabled={!!busyAction || loading}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
                           style={{ background: "var(--mac-red-soft)", color: "var(--mac-red)" }}
                         >
@@ -597,10 +591,9 @@ export const HomebrewView: React.FC = () => {
 
       <TerminalDrawer
         title={t("Homebrew 任务控制台")}
-        lines={logs}
+        ref={terminal}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        onClear={() => setLogs([])}
       />
     </div>
   );
