@@ -389,43 +389,63 @@ export const AiUsageView: React.FC = () => {
       {/* Model Breakdown */}
       <div className="mac-card p-4">
         <h4 className="text-xs font-semibold text-[var(--mac-text)] mb-3">{t("各模型 Token 消耗排行")}</h4>
-        <div className="grid grid-cols-2 gap-x-6 gap-y-3 max-h-64 overflow-y-auto pr-1">
-          {(analytics?.model_breakdown ?? []).slice(0, 12).map((m) => {
-            const maxTok = Math.max(1, analytics?.model_breakdown[0]?.total_tokens ?? 1);
-            const pct = (m.total_tokens / maxTok) * 100;
-            const isAgy = m.provider === "AGY";
-            return (
-              <div key={`${m.provider}-${m.model}`} className="text-xs">
-                <div className="flex items-center justify-between mb-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span
-                      className="text-[9px] px-1.5 py-0.5 rounded font-semibold"
-                      style={
-                        isAgy
-                          ? { background: "var(--mac-accent-soft)", color: "var(--mac-accent)" }
-                          : { background: "var(--mac-green-soft)", color: "var(--mac-green)" }
-                      }
-                    >
-                      {m.provider}
-                    </span>
-                    <span className="text-[var(--mac-text)] truncate">{m.model}</span>
-                  </div>
-                  <span className="tabular-nums text-[var(--mac-text-secondary)] font-medium shrink-0 ml-2">
-                    {formatTokens(locale, m.total_tokens)}
+        <div className="space-y-3">
+          {(() => {
+            const models = (analytics?.model_breakdown ?? []).slice(0, 12);
+            const maxTok = Math.max(1, models[0]?.total_tokens ?? 1);
+            return models.map((m, idx) => {
+              const rank = idx + 1;
+              const pct = (m.total_tokens / maxTok) * 100;
+              const isAgy = m.provider === "AGY";
+              const rankStyle =
+                rank === 1
+                  ? { background: "var(--mac-orange-soft)", color: "var(--mac-orange)" }
+                  : rank === 2
+                    ? { background: "var(--mac-accent-soft)", color: "var(--mac-accent)" }
+                    : rank === 3
+                      ? { background: "var(--mac-purple-soft)", color: "var(--mac-purple)" }
+                      : { background: "var(--mac-track)", color: "var(--mac-text-secondary)" };
+              return (
+                <div key={`${m.provider}-${m.model}`} className="flex items-center gap-2.5 text-xs">
+                  <span
+                    className="w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-semibold tabular-nums shrink-0"
+                    style={rankStyle}
+                  >
+                    {rank}
                   </span>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between mb-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0"
+                          style={
+                            isAgy
+                              ? { background: "var(--mac-accent-soft)", color: "var(--mac-accent)" }
+                              : { background: "var(--mac-green-soft)", color: "var(--mac-green)" }
+                          }
+                        >
+                          {m.provider}
+                        </span>
+                        <span className="text-[var(--mac-text)] truncate">{m.model}</span>
+                      </div>
+                      <span className="tabular-nums text-[var(--mac-text-secondary)] font-medium shrink-0 ml-2">
+                        {formatTokens(locale, m.total_tokens)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--mac-track)" }}>
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${pct}%`,
+                          background: isAgy ? "var(--mac-accent)" : "var(--mac-green-bar)",
+                        }}
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--mac-track)" }}>
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${pct}%`,
-                      background: isAgy ? "var(--mac-accent)" : "var(--mac-green-bar)",
-                    }}
-                  />
-                </div>
-              </div>
-            );
-          })}
+              );
+            });
+          })()}
         </div>
       </div>
     </div>
