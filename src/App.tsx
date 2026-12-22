@@ -8,18 +8,16 @@ import {
   Gauge,
   Package,
   Settings,
-  Sparkles,
 } from "lucide-react";
 import { SystemSnapshot } from "./types";
 import { HardwareView } from "./views/HardwareView";
 import { NetworkView } from "./views/NetworkView";
 import { HomebrewView } from "./views/HomebrewView";
 import { DockerView } from "./views/DockerView";
-import { CleanerView } from "./views/CleanerView";
 import { AiUsageView } from "./views/AiUsageView";
 import { SettingsView } from "./views/SettingsView";
 
-type TabId = "hardware" | "network" | "homebrew" | "docker" | "cleaner" | "ai";
+type TabId = "hardware" | "network" | "homebrew" | "docker" | "ai";
 
 const MainLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabId>("hardware");
@@ -42,7 +40,7 @@ const MainLayout: React.FC = () => {
 
     const u2 = listen<string>("app://navigate", (ev) => {
       const target = ev.payload as TabId;
-      if (["hardware", "network", "homebrew", "docker", "cleaner", "ai"].includes(target)) {
+      if (["hardware", "network", "homebrew", "docker", "ai"].includes(target)) {
         setActiveTab(target);
       }
     });
@@ -89,15 +87,14 @@ const MainLayout: React.FC = () => {
           icon: <Box className="w-4 h-4" />,
           iconColor: "text-[var(--mac-teal-bar)]",
         },
-        {
-          id: "cleaner",
-          label: "空间清理",
-          icon: <Sparkles className="w-4 h-4" />,
-          iconColor: "text-[var(--mac-orange-bar)]",
-        },
+      ],
+    },
+    {
+      title: "AI 工具",
+      items: [
         {
           id: "ai",
-          label: "AI 配额",
+          label: "AI 配额与用量",
           icon: <Bot className="w-4 h-4" />,
           iconColor: "text-[var(--mac-purple-bar)]",
         },
@@ -180,7 +177,6 @@ const MainLayout: React.FC = () => {
           {activeTab === "network" && <NetworkView history={history} />}
           {activeTab === "homebrew" && <HomebrewView />}
           {activeTab === "docker" && <DockerView />}
-          {activeTab === "cleaner" && <CleanerView />}
           {activeTab === "ai" && <AiUsageView />}
         </div>
       </main>

@@ -1,6 +1,6 @@
 use crate::env_path::{command_with_env, home_dir, resolve_binary};
 use rusqlite::{Connection, OpenFlags};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgyQuotaBucket {
     pub id: String,
     pub name: String,
@@ -19,22 +19,23 @@ pub struct AgyQuotaBucket {
     pub reset_time: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgyQuotaGroup {
     pub name: String,
     pub description: String,
     pub buckets: Vec<AgyQuotaBucket>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgyQuotaSnapshot {
+    pub source: String,
     pub available: bool,
     pub groups: Vec<AgyQuotaGroup>,
     pub fetched_at_ms: u64,
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GptQuotaWindow {
     pub window_minutes: u64,
     pub used_percent: f64,
@@ -42,10 +43,10 @@ pub struct GptQuotaWindow {
     pub resets_at_epoch: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GptQuotaSnapshot {
     pub available: bool,
-    pub source: String, // "live_rpc" | "session_snapshot" | "unavailable"
+    pub source: String, // "live_rpc" | "cache" | "unavailable"
     pub plan_type: Option<String>,
     pub ordinary_usage_allowed: Option<bool>,
     pub primary: Option<GptQuotaWindow>,
@@ -126,15 +127,78 @@ struct CachedTranscript {
     turns: Vec<(u64, String, u64, u64, u64)>, // (ts_ms, model, input, cache_read, output)
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct QuotaCache {
+    agy: Option<AgyQuotaSnapshot>,
+    gpt: Option<GptQuotaSnapshot>,
+}
+
+impl QuotaCache {
+    fn load(path: &Path) -> Self {
+        std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, path: &Path) -> std::io::Result<()> {
+        let dir = path.parent().unwrap();
+        std::fs::create_dir_all(dir)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(&mut tmp, self)?;
+        tmp.persist(path)?;
+        Ok(())
+    }
+
+    // Keep only successful snapshots. A failed refresh must not advance the TTL.
+    fn resolve(&mut self, mut agy: AgyQuotaSnapshot, mut gpt: GptQuotaSnapshot) -> AiQuotasResponse {
+        if agy.available {
+            if agy.source != "cache" {
+                let mut snapshot = agy.clone();
+                snapshot.source = "cache".into();
+                self.agy = Some(snapshot);
+            }
+        } else if let Some(cached) = &self.agy {
+            agy = AgyQuotaSnapshot {
+                error: agy.error,
+                ..cached.clone()
+            };
+        }
+
+        if gpt.available {
+            if gpt.source != "cache" {
+                let mut snapshot = gpt.clone();
+                snapshot.source = "cache".into();
+                self.gpt = Some(snapshot);
+            }
+        } else if let Some(cached) = &self.gpt {
+            gpt = GptQuotaSnapshot {
+                error: gpt.error,
+                codex_in_path: gpt.codex_in_path,
+                codex_binary_path: gpt.codex_binary_path,
+                ..cached.clone()
+            };
+        }
+
+        AiQuotasResponse { agy, gpt }
+    }
+}
+
 pub struct AiUsageState {
-    cached_quotas: Mutex<Option<AiQuotasResponse>>,
+    cached_quotas: Mutex<QuotaCache>,
+    cache_path: Option<PathBuf>,
+    refresh_lock: tokio::sync::Mutex<()>,
     transcript_cache: Mutex<HashMap<PathBuf, CachedTranscript>>,
 }
 
 impl AiUsageState {
-    pub fn new() -> Arc<Self> {
+    pub fn new(cache_dir: Option<PathBuf>) -> Arc<Self> {
+        let cache_path = cache_dir.map(|dir| dir.join("ai-quotas.json"));
+        let cache = cache_path.as_deref().map(QuotaCache::load).unwrap_or_default();
         Arc::new(Self {
-            cached_quotas: Mutex::new(None),
+            cached_quotas: Mutex::new(cache),
+            cache_path,
+            refresh_lock: tokio::sync::Mutex::new(()),
             transcript_cache: Mutex::new(HashMap::new()),
         })
     }
@@ -204,46 +268,31 @@ fn is_codex_in_standard_path() -> bool {
 }
 
 async fn fetch_agy_quota() -> AgyQuotaSnapshot {
-    let ts = now_ms();
+    let failed = |error: String| AgyQuotaSnapshot {
+        source: "unavailable".into(),
+        available: false,
+        groups: Vec::new(),
+        fetched_at_ms: now_ms(),
+        error: Some(error),
+    };
     let Some(agy_bin) = find_agy() else {
-        return AgyQuotaSnapshot {
-            available: false,
-            groups: Vec::new(),
-            fetched_at_ms: ts,
-            error: Some("未找到 agy CLI (~/.local/bin/agy)".to_string()),
-        };
+        return failed("未找到 agy CLI (~/.local/bin/agy)".into());
     };
 
     let mut cmd = command_with_env(&agy_bin);
-    cmd.args(["usage", "--json"]);
-    let res = tokio::time::timeout(Duration::from_secs(25), cmd.output()).await;
-
-    let out = match res {
+    cmd.args(["usage", "--json"]).kill_on_drop(true);
+    let out = match tokio::time::timeout(Duration::from_secs(25), cmd.output()).await {
         Ok(Ok(o)) if o.status.success() => o,
         Ok(Ok(o)) => {
-            return AgyQuotaSnapshot {
-                available: false,
-                groups: Vec::new(),
-                fetched_at_ms: now_ms(),
-                error: Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-            };
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            return failed(if stderr.trim().is_empty() {
+                format!("agy usage 执行失败 ({})", o.status)
+            } else {
+                stderr.trim().to_string()
+            });
         }
-        Ok(Err(e)) => {
-            return AgyQuotaSnapshot {
-                available: false,
-                groups: Vec::new(),
-                fetched_at_ms: now_ms(),
-                error: Some(format!("执行 agy usage 失败: {e}")),
-            };
-        }
-        Err(_) => {
-            return AgyQuotaSnapshot {
-                available: false,
-                groups: Vec::new(),
-                fetched_at_ms: now_ms(),
-                error: Some("agy usage 查询超时 (25s)".to_string()),
-            };
-        }
+        Ok(Err(e)) => return failed(format!("执行 agy usage 失败: {e}")),
+        Err(_) => return failed("agy usage 查询超时 (25s)".into()),
     };
 
     let stdout_str = String::from_utf8_lossy(&out.stdout);
@@ -254,14 +303,7 @@ async fn fetch_agy_quota() -> AgyQuotaSnapshot {
 
     let root: serde_json::Value = match serde_json::from_str(json_slice) {
         Ok(v) => v,
-        Err(e) => {
-            return AgyQuotaSnapshot {
-                available: false,
-                groups: Vec::new(),
-                fetched_at_ms: now_ms(),
-                error: Some(format!("解析 agy usage JSON 失败: {e}")),
-            };
-        }
+        Err(e) => return failed(format!("解析 agy usage JSON 失败: {e}")),
     };
 
     let mut groups = Vec::new();
@@ -327,8 +369,12 @@ async fn fetch_agy_quota() -> AgyQuotaSnapshot {
         }
     }
 
+    if !groups.iter().any(|group| !group.buckets.is_empty()) {
+        return failed("agy usage 未返回配额数据".into());
+    }
     AgyQuotaSnapshot {
-        available: !groups.is_empty(),
+        source: "live_cli".into(),
+        available: true,
         groups,
         fetched_at_ms: now_ms(),
         error: None,
@@ -410,6 +456,17 @@ async fn fetch_gpt_quota_rpc(codex_bin: &Path) -> Result<GptQuotaSnapshot, Strin
         })
     };
 
+    let primary = parse_win(rl.get("primary"));
+    let secondary = parse_win(rl.get("secondary"));
+    let credits_balance = rl
+        .get("credits")
+        .and_then(|c| c.get("balance"))
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
+    if primary.is_none() && secondary.is_none() && credits_balance.is_none() {
+        return Err("Codex 未返回配额数据".into());
+    }
+
     Ok(GptQuotaSnapshot {
         available: true,
         source: "live_rpc".to_string(),
@@ -420,13 +477,9 @@ async fn fetch_gpt_quota_rpc(codex_bin: &Path) -> Result<GptQuotaSnapshot, Strin
         ordinary_usage_allowed: result
             .get("ordinaryUsageAllowed")
             .and_then(|v| v.as_bool()),
-        primary: parse_win(rl.get("primary")),
-        secondary: parse_win(rl.get("secondary")),
-        credits_balance: rl
-            .get("credits")
-            .and_then(|c| c.get("balance"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
+        primary,
+        secondary,
+        credits_balance,
         codex_in_path: is_codex_in_standard_path(),
         codex_binary_path: Some(codex_bin.to_string_lossy().into_owned()),
         fetched_at_ms: now_ms(),
@@ -458,27 +511,45 @@ async fn fetch_gpt_quota() -> GptQuotaSnapshot {
 }
 
 #[tauri::command]
+pub fn get_cached_ai_quotas(state: tauri::State<'_, Arc<AiUsageState>>) -> Result<QuotaCache, String> {
+    state.cached_quotas.lock().map(|c| c.clone()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn get_ai_quotas(
     state: tauri::State<'_, Arc<AiUsageState>>,
     force_refresh: bool,
 ) -> Result<AiQuotasResponse, String> {
-    if !force_refresh {
-        if let Ok(guard) = state.cached_quotas.lock() {
-            if let Some(cached) = guard.as_ref() {
-                let age_ms = now_ms().saturating_sub(cached.agy.fetched_at_ms);
-                if age_ms < 5 * 60 * 1000 && (cached.agy.available || cached.gpt.available) {
-                    return Ok(cached.clone());
-                }
+    // The tray and the window share a refresh, but reading the cache never waits on a CLI.
+    let _refresh = state.refresh_lock.lock().await;
+    let cached = get_cached_ai_quotas(state.clone())?;
+    let now = now_ms();
+    let fresh = |ts| !force_refresh && now.saturating_sub(ts) < 5 * 60 * 1000;
+    let (agy, gpt) = tokio::join!(
+        async {
+            match cached.agy {
+                Some(q) if fresh(q.fetched_at_ms) => q,
+                _ => fetch_agy_quota().await,
+            }
+        },
+        async {
+            match cached.gpt {
+                Some(q) if fresh(q.fetched_at_ms) => q,
+                _ => fetch_gpt_quota().await,
+            }
+        }
+    );
+    let updated = agy.source == "live_cli" || gpt.source == "live_rpc";
+    let mut cache = state.cached_quotas.lock().map_err(|e| e.to_string())?;
+    let response = cache.resolve(agy, gpt);
+    if updated {
+        if let Some(path) = &state.cache_path {
+            if let Err(e) = cache.save(path) {
+                eprintln!("保存 AI 配额缓存失败: {e}");
             }
         }
     }
-
-    let (agy, gpt) = tokio::join!(fetch_agy_quota(), fetch_gpt_quota());
-    let resp = AiQuotasResponse { agy, gpt };
-    if let Ok(mut guard) = state.cached_quotas.lock() {
-        *guard = Some(resp.clone());
-    }
-    Ok(resp)
+    Ok(response)
 }
 
 fn parse_agy_transcript(path: &Path, conv_id: String, mtime_secs: u64, file_len: u64) -> CachedTranscript {

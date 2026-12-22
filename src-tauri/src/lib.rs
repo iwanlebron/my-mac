@@ -1,6 +1,5 @@
 mod ai_usage;
 mod brew;
-mod cleaner;
 mod connectivity;
 mod docker;
 mod env_path;
@@ -122,7 +121,6 @@ pub fn run() {
     let speedtest_state = SpeedTestState::new();
     let brew_state = BrewState::new();
     let docker_state = DockerState::new();
-    let ai_state = AiUsageState::new();
 
     let metrics_for_loop = Arc::clone(&metrics_state);
 
@@ -131,7 +129,6 @@ pub fn run() {
         .manage(speedtest_state)
         .manage(brew_state)
         .manage(docker_state)
-        .manage(ai_state)
         .invoke_handler(tauri::generate_handler![
             open_main_window,
             open_settings_window,
@@ -161,16 +158,14 @@ pub fn run() {
             docker::remove_docker_image,
             docker::remove_docker_volume,
             docker::prune_docker,
+            ai_usage::get_cached_ai_quotas,
             ai_usage::get_ai_quotas,
             ai_usage::get_ai_token_analytics,
             ai_usage::link_codex_cli_to_path,
             connectivity::run_connectivity_diagnostics,
-            cleaner::scan_dev_caches,
-            cleaner::clean_dev_caches,
-            cleaner::scan_project_artifacts,
-            cleaner::clean_project_artifacts,
         ])
         .setup(move |app| {
+            app.manage(AiUsageState::new(app.path().app_cache_dir().ok()));
             // Attach native macOS Application Menu with "设置… (⌘,)"
             if let Ok(menu) = Menu::default(app.handle()) {
                 if let Ok(items) = menu.items() {

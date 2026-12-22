@@ -356,27 +356,3 @@ export interface ConnectivityReport {
   exit_isp: string | null;
   probes: EndpointProbe[];
 }
-
-export interface DevCacheItem {
-  id: string;
-  name: string;
-  category: string;
-  path: string;
-  size_bytes: number;
-  exists: boolean;
-  safe_note: string;
-}
-
-export interface ProjectArtifactItem {
-  path: string;
-  project_name: string;
-  kind: string;
-  size_bytes: number;
-  days_inactive: number;
-}
-
-export interface CleanSummary {
-  freed_bytes: number;
-  cleaned_count: number;
-  messages: string[];
-}
