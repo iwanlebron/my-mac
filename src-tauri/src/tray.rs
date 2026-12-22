@@ -362,6 +362,7 @@ pub async fn refresh_tray_dev_status(app: AppHandle, force_ai: bool) {
     if let Some(ai_state) = app.try_state::<Arc<AiUsageState>>() {
         if let Ok(q) = crate::ai_usage::get_ai_quotas(ai_state, force_ai).await {
             if q.agy.available {
+                let suffix = if q.agy.source == "cache" { "（缓存）" } else { "" };
                 if let Some(g0) = q.agy.groups.first() {
                     let b5 = g0
                         .buckets
@@ -377,7 +378,7 @@ pub async fn refresh_tray_dev_status(app: AppHandle, force_ai: bool) {
                         .unwrap_or_else(|| "-".to_string());
                     let _ = tray_state
                         .ai_agy_gemini_item
-                        .set_text(format!("AGY Gemini:  5h {b5}  ·  周 {bw}"));
+                        .set_text(format!("AGY Gemini:  5h {b5}  ·  周 {bw}{suffix}"));
                 }
                 if let Some(g1) = q.agy.groups.get(1) {
                     let b5 = g1
@@ -394,7 +395,7 @@ pub async fn refresh_tray_dev_status(app: AppHandle, force_ai: bool) {
                         .unwrap_or_else(|| "-".to_string());
                     let _ = tray_state
                         .ai_agy_other_item
-                        .set_text(format!("AGY Claude/GPT:  5h {b5}  ·  周 {bw}"));
+                        .set_text(format!("AGY Claude/GPT:  5h {b5}  ·  周 {bw}{suffix}"));
                 }
             } else {
                 let _ = tray_state
@@ -403,6 +404,7 @@ pub async fn refresh_tray_dev_status(app: AppHandle, force_ai: bool) {
             }
 
             if q.gpt.available {
+                let suffix = if q.gpt.source == "cache" { "（缓存）" } else { "" };
                 let p5 = q
                     .gpt
                     .primary
@@ -418,7 +420,7 @@ pub async fn refresh_tray_dev_status(app: AppHandle, force_ai: bool) {
                 let plan = q.gpt.plan_type.unwrap_or_else(|| "Codex".to_string());
                 let _ = tray_state
                     .ai_gpt_item
-                    .set_text(format!("GPT ({plan}):  5h {p5}  ·  周 {pw}"));
+                    .set_text(format!("GPT ({plan}):  5h {p5}  ·  周 {pw}{suffix}"));
             } else {
                 let _ = tray_state.ai_gpt_item.set_text("GPT Codex: 暂不可用");
             }

@@ -260,6 +260,7 @@ export interface AgyQuotaGroup {
 }
 
 export interface AgyQuotaSnapshot {
+  source: "live_cli" | "cache" | "unavailable";
   available: boolean;
   groups: AgyQuotaGroup[];
   fetched_at_ms: number;
@@ -275,7 +276,7 @@ export interface GptQuotaWindow {
 
 export interface GptQuotaSnapshot {
   available: boolean;
-  source: string;
+  source: "live_rpc" | "cache" | "unavailable";
   plan_type: string | null;
   ordinary_usage_allowed: boolean | null;
   primary: GptQuotaWindow | null;
@@ -288,8 +289,8 @@ export interface GptQuotaSnapshot {
 }
 
 export interface AiQuotasResponse {
-  agy: AgyQuotaSnapshot;
-  gpt: GptQuotaSnapshot;
+  agy: AgyQuotaSnapshot | null;
+  gpt: GptQuotaSnapshot | null;
 }
 
 export interface TokenWindowTotals {

@@ -8,6 +8,18 @@ import {
   formatTokens,
 } from "../utils/format";
 
+function quotaStatus(quota: AiQuotasResponse[keyof AiQuotasResponse], loading: boolean, label: string) {
+  if (!quota?.available || (!loading && quota.source !== "cache")) return label;
+  const time = new Date(quota.fetched_at_ms).toLocaleString("zh-CN", {
+    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+  });
+  return (
+    <span style={{ color: "var(--mac-orange)" }} title={quota.error ?? undefined}>
+      {loading ? "刷新中 · " : quota.error ? "刷新失败 · " : ""}缓存于 {time}
+    </span>
+  );
+}
+
 export const AiUsageView: React.FC = () => {
   const [quotas, setQuotas] = useState<AiQuotasResponse | null>(null);
   const [analytics, setAnalytics] = useState<AiTokenAnalytics | null>(null);
@@ -42,7 +54,15 @@ export const AiUsageView: React.FC = () => {
 
   useEffect(() => {
     loadAnalytics();
-    loadQuotas(false);
+    let active = true;
+    invoke<AiQuotasResponse>("get_cached_ai_quotas")
+      .catch(() => null)
+      .then((cached) => {
+        if (!active) return;
+        setQuotas(cached);
+        loadQuotas();
+      });
+    return () => { active = false; };
   }, []);
 
   const handleLinkCodex = async () => {
@@ -89,7 +109,7 @@ export const AiUsageView: React.FC = () => {
         <div>
           <h2 className="text-[14px] font-semibold text-[var(--mac-text)]">AI 配额与用量</h2>
           <p className="text-xs text-[var(--mac-text-secondary)]">
-            实时官方剩余额度 (AGY + GPT/Codex) 与本地全量会话 Token 统计
+            官方剩余额度 (AGY + GPT/Codex) 与本地全量会话 Token 统计
           </p>
         </div>
         <button
@@ -131,10 +151,12 @@ export const AiUsageView: React.FC = () => {
               </div>
               <div>
                 <div className="text-[13px] font-semibold text-[var(--mac-text)]">AGY (Google Antigravity)</div>
-                <div className="text-[11px] text-[var(--mac-text-secondary)]">官方 CLI 实时剩余配额</div>
+                <div className="text-[11px] text-[var(--mac-text-secondary)]">
+                  {quotaStatus(quotas?.agy ?? null, loadingQuotas, "官方 CLI 剩余配额")}
+                </div>
               </div>
             </div>
-            {quotas?.agy.available && (
+            {!loadingQuotas && quotas?.agy?.source === "live_cli" && (
               <span
                 className="text-[10px] px-2 py-0.5 rounded-full font-medium"
                 style={{ background: "var(--mac-green-soft)", color: "var(--mac-green)" }}
@@ -144,11 +166,11 @@ export const AiUsageView: React.FC = () => {
             )}
           </div>
 
-          {loadingQuotas && !quotas ? (
+          {loadingQuotas && !quotas?.agy ? (
             <div className="py-8 text-center text-xs text-[var(--mac-text-secondary)]">
               正在通过 agy usage 拉取实时额度 (约 10s)...
             </div>
-          ) : quotas?.agy.available ? (
+          ) : quotas?.agy?.available ? (
             <div className="space-y-3.5">
               {quotas.agy.groups.map((group) => (
                 <div key={group.name} className="space-y-2">
@@ -180,7 +202,7 @@ export const AiUsageView: React.FC = () => {
             </div>
           ) : (
             <div className="py-6 text-xs" style={{ color: "var(--mac-red)" }}>
-              {quotas?.agy.error ?? "暂无 AGY 配额数据"}
+              {quotas?.agy?.error ?? "暂无 AGY 配额数据"}
             </div>
           )}
         </div>
@@ -198,10 +220,12 @@ export const AiUsageView: React.FC = () => {
                 </div>
                 <div>
                   <div className="text-[13px] font-semibold text-[var(--mac-text)]">GPT / OpenAI Codex</div>
-                  <div className="text-[11px] text-[var(--mac-text-secondary)]">codex-cli 官方 JSON-RPC 实时配额</div>
+                  <div className="text-[11px] text-[var(--mac-text-secondary)]">
+                    {quotaStatus(quotas?.gpt ?? null, loadingQuotas, "codex-cli 官方 JSON-RPC 配额")}
+                  </div>
                 </div>
               </div>
-              {quotas?.gpt.plan_type && (
+              {quotas?.gpt?.plan_type && (
                 <span
                   className="text-[10px] uppercase px-2 py-0.5 rounded-full font-semibold"
                   style={{ background: "var(--mac-green-soft)", color: "var(--mac-green)" }}
@@ -211,11 +235,11 @@ export const AiUsageView: React.FC = () => {
               )}
             </div>
 
-            {loadingQuotas && !quotas ? (
+            {loadingQuotas && !quotas?.gpt ? (
               <div className="py-8 text-center text-xs text-[var(--mac-text-secondary)]">
                 正在查询 Codex 实时配额...
               </div>
-            ) : quotas?.gpt.available ? (
+            ) : quotas?.gpt?.available ? (
               <div className="space-y-3">
                 {quotas.gpt.primary && (
                   <div className="mac-subcard p-3">
@@ -280,7 +304,7 @@ export const AiUsageView: React.FC = () => {
               </div>
             ) : (
               <div className="py-6 text-xs" style={{ color: "var(--mac-red)" }}>
-                {quotas?.gpt.error ?? "未检测到 Codex 配额"}
+                {quotas?.gpt?.error ?? "未检测到 Codex 配额"}
               </div>
             )}
           </div>
