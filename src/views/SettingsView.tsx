@@ -177,7 +177,7 @@ export const SettingsView: React.FC = () => {
       </div>
 
       <div className="text-center text-[11px] text-[var(--mac-text-tertiary)]">
-        {saveFailed ? t("无法保存设置") : t("MyMacPulse v1.0.3 · 自动跟随 macOS 系统外观")}
+        {saveFailed ? t("无法保存设置") : t("MyMacPulse v1.0.4 · 自动跟随 macOS 系统外观")}
       </div>
     </div>
   );

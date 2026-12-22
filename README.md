@@ -25,8 +25,8 @@ Choose one metric to display in the macOS menu bar with MyMacPulse. Track networ
 On your Mac, install Xcode Command Line Tools, stable Rust with Cargo, and Bun. The project includes the Tauri CLI. The first launch compiles the Rust dependencies. Some hardware metrics require Apple Silicon.
 
 ```bash
-git clone https://github.com/iwanlebron/my-mac.git
-cd my-mac
+git clone https://github.com/iwanlebron/my-mac-pulse.git
+cd my-mac-pulse
 bun install --frozen-lockfile
 bun run tauri dev
 ```

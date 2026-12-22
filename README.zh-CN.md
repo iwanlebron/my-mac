@@ -25,8 +25,8 @@ MyMacPulse 可以把网速、CPU、内存、GPU 占用或芯片温度放在 macO
 在 Mac 上准备好 Xcode Command Line Tools、Rust 稳定版（含 Cargo）和 Bun。项目已包含 Tauri CLI，首次运行会编译 Rust 依赖。部分硬件指标仅适用于 Apple Silicon。
 
 ```bash
-git clone https://github.com/iwanlebron/my-mac.git
-cd my-mac
+git clone https://github.com/iwanlebron/my-mac-pulse.git
+cd my-mac-pulse
 bun install --frozen-lockfile
 bun run tauri dev
 ```
