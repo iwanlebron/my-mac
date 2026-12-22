@@ -1,0 +1,272 @@
+mod ai_usage;
+mod brew;
+mod cleaner;
+mod connectivity;
+mod docker;
+mod env_path;
+mod metrics;
+mod speedtest;
+mod tray;
+
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+use ai_usage::AiUsageState;
+use brew::BrewState;
+use docker::DockerState;
+use metrics::{format_tray_title, HardwareSampler, MetricsState};
+use speedtest::SpeedTestState;
+
+pub fn open_or_focus_settings_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.emit("settings://refresh", ());
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        return;
+    }
+
+    if WebviewWindowBuilder::new(
+        app,
+        "settings",
+        WebviewUrl::App("index.html?window=settings".into()),
+    )
+    .title("MyMacPulse 设置")
+    .inner_size(480.0, 290.0)
+    .resizable(false)
+    .minimizable(false)
+    .maximizable(false)
+    .visible(false)
+    .background_color(tauri::window::Color(30, 30, 30, 255))
+    .center()
+    .build()
+    .is_ok()
+    {
+        // Fallback reveal in case frontend signal is delayed
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(260)).await;
+            if let Some(win) = handle.get_webview_window("settings") {
+                if !win.is_visible().unwrap_or(true) {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+        });
+    }
+}
+
+#[tauri::command]
+fn open_settings_window(app: AppHandle) {
+    open_or_focus_settings_window(&app);
+}
+
+#[tauri::command]
+fn reveal_settings_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+#[tauri::command]
+fn open_main_window(app: AppHandle, tab: Option<String>) {
+    if let Some(popover) = app.get_webview_window("popover") {
+        let _ = popover.hide();
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        if let Some(t) = tab {
+            let _ = win.emit("app://navigate", t);
+        }
+    }
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("仅支持 http/https 链接".to_string());
+    }
+    std::process::Command::new("/usr/bin/open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
+fn set_window_theme(app: AppHandle, theme: String) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        let t = match theme.as_str() {
+            "light" => Some(tauri::Theme::Light),
+            "dark" => Some(tauri::Theme::Dark),
+            _ => None,
+        };
+        win.set_theme(t).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let metrics_state = MetricsState::new();
+    let speedtest_state = SpeedTestState::new();
+    let brew_state = BrewState::new();
+    let docker_state = DockerState::new();
+    let ai_state = AiUsageState::new();
+
+    let metrics_for_loop = Arc::clone(&metrics_state);
+
+    let app = tauri::Builder::default()
+        .manage(metrics_state)
+        .manage(speedtest_state)
+        .manage(brew_state)
+        .manage(docker_state)
+        .manage(ai_state)
+        .invoke_handler(tauri::generate_handler![
+            open_main_window,
+            open_settings_window,
+            reveal_settings_window,
+            open_external_url,
+            quit_app,
+            set_window_theme,
+            metrics::get_metrics_history,
+            metrics::get_tray_config,
+            metrics::set_tray_config,
+            speedtest::start_speed_test,
+            speedtest::cancel_speed_test,
+            speedtest::get_speed_test_history,
+            brew::get_brew_overview,
+            brew::search_brew,
+            brew::control_brew_service,
+            brew::run_brew_task,
+            brew::export_brewfile,
+            docker::get_docker_overview,
+            docker::control_docker_engine,
+            docker::control_docker_container,
+            docker::control_compose_project,
+            docker::open_docker_shell,
+            docker::start_docker_logs,
+            docker::stop_docker_logs,
+            docker::pull_docker_image,
+            docker::remove_docker_image,
+            docker::remove_docker_volume,
+            docker::prune_docker,
+            ai_usage::get_ai_quotas,
+            ai_usage::get_ai_token_analytics,
+            ai_usage::link_codex_cli_to_path,
+            connectivity::run_connectivity_diagnostics,
+            cleaner::scan_dev_caches,
+            cleaner::clean_dev_caches,
+            cleaner::scan_project_artifacts,
+            cleaner::clean_project_artifacts,
+        ])
+        .setup(move |app| {
+            // Attach native macOS Application Menu with "设置… (⌘,)"
+            if let Ok(menu) = Menu::default(app.handle()) {
+                if let Ok(items) = menu.items() {
+                    if let Some(MenuItemKind::Submenu(app_sub)) = items.first() {
+                        if let (Ok(settings_item), Ok(sep)) = (
+                            MenuItem::with_id(
+                                app,
+                                "app_open_settings",
+                                "设置…",
+                                true,
+                                Some("CmdOrCtrl+,"),
+                            ),
+                            PredefinedMenuItem::separator(app),
+                        ) {
+                            let _ = app_sub.insert_items(&[&settings_item, &sep], 2);
+                        }
+                    }
+                }
+                let _ = app.set_menu(menu);
+            }
+
+            let tray_state = tray::setup_tray(app.handle())?;
+            app.manage(Arc::clone(&tray_state));
+
+            let handle = app.handle().clone();
+            let state = Arc::clone(&metrics_for_loop);
+            let tray_for_loop = Arc::clone(&tray_state);
+            tauri::async_runtime::spawn(async move {
+                let mut sampler = HardwareSampler::new();
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                loop {
+                    let snap = sampler.sample();
+                    state.push_snapshot(snap.clone());
+
+                    let cfg = state
+                        .tray_config
+                        .lock()
+                        .map(|c| c.clone())
+                        .unwrap_or_default();
+                    let title = format_tray_title(&snap, &cfg);
+                    if let Some(t) = handle.tray_by_id(tray::MAIN_TRAY_ID) {
+                        let _ = t.set_title(Some(&title));
+                    }
+                    tray::update_tray_hardware(&tray_for_loop, &snap);
+                    let _ = handle.emit("metrics://tick", &snap);
+
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            });
+
+            // Periodically sync AI quotas, Brew services & Docker status into native tray dropdown
+            let dev_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tray::refresh_tray_dev_status(dev_handle.clone(), false).await;
+                    tokio::time::sleep(Duration::from_secs(90)).await;
+                }
+            });
+
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == "app_open_settings" {
+                open_or_focus_settings_window(app);
+            }
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "settings" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else if window.label() == "main" {
+                    let close_to_tray = window
+                        .app_handle()
+                        .try_state::<Arc<MetricsState>>()
+                        .and_then(|s| s.tray_config.lock().ok().map(|c| c.close_to_tray))
+                        .unwrap_or(true);
+                    if close_to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    } else {
+                        window.app_handle().exit(0);
+                    }
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building MyMacPulse");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Reopen { .. } = event {
+            if let Some(win) = app_handle.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+        }
+    });
+}

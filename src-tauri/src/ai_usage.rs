@@ -1,0 +1,832 @@
+use crate::env_path::{command_with_env, home_dir, resolve_binary};
+use rusqlite::{Connection, OpenFlags};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgyQuotaBucket {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub window: String,
+    pub remaining_percent: f64,
+    pub reset_time: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgyQuotaGroup {
+    pub name: String,
+    pub description: String,
+    pub buckets: Vec<AgyQuotaBucket>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgyQuotaSnapshot {
+    pub available: bool,
+    pub groups: Vec<AgyQuotaGroup>,
+    pub fetched_at_ms: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GptQuotaWindow {
+    pub window_minutes: u64,
+    pub used_percent: f64,
+    pub remaining_percent: f64,
+    pub resets_at_epoch: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GptQuotaSnapshot {
+    pub available: bool,
+    pub source: String, // "live_rpc" | "session_snapshot" | "unavailable"
+    pub plan_type: Option<String>,
+    pub ordinary_usage_allowed: Option<bool>,
+    pub primary: Option<GptQuotaWindow>,
+    pub secondary: Option<GptQuotaWindow>,
+    pub credits_balance: Option<String>,
+    pub codex_in_path: bool,
+    pub codex_binary_path: Option<String>,
+    pub fetched_at_ms: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AiQuotasResponse {
+    pub agy: AgyQuotaSnapshot,
+    pub gpt: GptQuotaSnapshot,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct TokenWindowTotals {
+    pub total_tokens: u64,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub output_tokens: u64,
+    pub session_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelUsageItem {
+    pub provider: String, // "AGY" | "GPT"
+    pub model: String,
+    pub total_tokens: u64,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub output_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectUsageItem {
+    pub project: String,
+    pub full_path: String,
+    pub total_tokens: u64,
+    pub session_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionUsageItem {
+    pub provider: String,
+    pub id: String,
+    pub title: String,
+    pub model: String,
+    pub total_tokens: u64,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AiTokenAnalytics {
+    pub agy_today: TokenWindowTotals,
+    pub agy_7d: TokenWindowTotals,
+    pub agy_30d: TokenWindowTotals,
+    pub agy_all: TokenWindowTotals,
+    pub agy_cache_hit_rate: f64,
+    pub gpt_today: TokenWindowTotals,
+    pub gpt_7d: TokenWindowTotals,
+    pub gpt_30d: TokenWindowTotals,
+    pub gpt_all: TokenWindowTotals,
+    pub model_breakdown: Vec<ModelUsageItem>,
+    pub project_leaderboard: Vec<ProjectUsageItem>,
+    pub recent_sessions: Vec<SessionUsageItem>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedTranscript {
+    mtime_secs: u64,
+    file_len: u64,
+    conv_id: String,
+    last_ts_ms: u64,
+    primary_model: String,
+    turns: Vec<(u64, String, u64, u64, u64)>, // (ts_ms, model, input, cache_read, output)
+}
+
+pub struct AiUsageState {
+    cached_quotas: Mutex<Option<AiQuotasResponse>>,
+    transcript_cache: Mutex<HashMap<PathBuf, CachedTranscript>>,
+}
+
+impl AiUsageState {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            cached_quotas: Mutex::new(None),
+            transcript_cache: Mutex::new(HashMap::new()),
+        })
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn parse_rfc3339_approx_ms(s: &str) -> u64 {
+    // Parse YYYY-MM-DDTHH:MM:SS... UTC into Unix epoch ms using Howard Hinnant civil-from-days formula
+    let bytes = s.as_bytes();
+    if bytes.len() < 19 {
+        return 0;
+    }
+    let parse_i64 = |range: std::ops::Range<usize>| -> Option<i64> {
+        s.get(range)?.parse::<i64>().ok()
+    };
+    let (Some(y), Some(m), Some(d), Some(hh), Some(mm), Some(ss)) = (
+        parse_i64(0..4),
+        parse_i64(5..7),
+        parse_i64(8..10),
+        parse_i64(11..13),
+        parse_i64(14..16),
+        parse_i64(17..19),
+    ) else {
+        return 0;
+    };
+    let y_adj = if m <= 2 { y - 1 } else { y };
+    let era = y_adj.div_euclid(400);
+    let yoe = y_adj.rem_euclid(400);
+    let m_adj = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * m_adj + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let secs = days * 86400 + hh * 3600 + mm * 60 + ss;
+    secs.max(0) as u64 * 1000
+}
+
+fn find_agy() -> Option<PathBuf> {
+    resolve_binary(
+        "agy",
+        &["~/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy"],
+    )
+}
+
+fn find_codex() -> Option<PathBuf> {
+    resolve_binary(
+        "codex",
+        &[
+            "~/.local/bin/codex",
+            "/opt/homebrew/bin/codex",
+            "/usr/local/bin/codex",
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        ],
+    )
+}
+
+fn is_codex_in_standard_path() -> bool {
+    let local = home_dir().join(".local/bin/codex");
+    local.exists()
+        || Path::new("/opt/homebrew/bin/codex").exists()
+        || Path::new("/usr/local/bin/codex").exists()
+}
+
+async fn fetch_agy_quota() -> AgyQuotaSnapshot {
+    let ts = now_ms();
+    let Some(agy_bin) = find_agy() else {
+        return AgyQuotaSnapshot {
+            available: false,
+            groups: Vec::new(),
+            fetched_at_ms: ts,
+            error: Some("未找到 agy CLI (~/.local/bin/agy)".to_string()),
+        };
+    };
+
+    let mut cmd = command_with_env(&agy_bin);
+    cmd.args(["usage", "--json"]);
+    let res = tokio::time::timeout(Duration::from_secs(25), cmd.output()).await;
+
+    let out = match res {
+        Ok(Ok(o)) if o.status.success() => o,
+        Ok(Ok(o)) => {
+            return AgyQuotaSnapshot {
+                available: false,
+                groups: Vec::new(),
+                fetched_at_ms: now_ms(),
+                error: Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+            };
+        }
+        Ok(Err(e)) => {
+            return AgyQuotaSnapshot {
+                available: false,
+                groups: Vec::new(),
+                fetched_at_ms: now_ms(),
+                error: Some(format!("执行 agy usage 失败: {e}")),
+            };
+        }
+        Err(_) => {
+            return AgyQuotaSnapshot {
+                available: false,
+                groups: Vec::new(),
+                fetched_at_ms: now_ms(),
+                error: Some("agy usage 查询超时 (25s)".to_string()),
+            };
+        }
+    };
+
+    let stdout_str = String::from_utf8_lossy(&out.stdout);
+    let json_slice = stdout_str
+        .find('{')
+        .map(|idx| &stdout_str[idx..])
+        .unwrap_or(&stdout_str);
+
+    let root: serde_json::Value = match serde_json::from_str(json_slice) {
+        Ok(v) => v,
+        Err(e) => {
+            return AgyQuotaSnapshot {
+                available: false,
+                groups: Vec::new(),
+                fetched_at_ms: now_ms(),
+                error: Some(format!("解析 agy usage JSON 失败: {e}")),
+            };
+        }
+    };
+
+    let mut groups = Vec::new();
+    if let Some(arr) = root
+        .get("command")
+        .and_then(|c| c.get("data"))
+        .and_then(|d| d.get("groups"))
+        .and_then(|g| g.as_array())
+    {
+        for g in arr {
+            let name = g
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Unknown")
+                .to_string();
+            let description = g
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let mut buckets = Vec::new();
+            if let Some(b_arr) = g.get("buckets").and_then(|v| v.as_array()) {
+                for b in b_arr {
+                    let frac = b
+                        .get("remaining_fraction")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    buckets.push(AgyQuotaBucket {
+                        id: b
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        name: b
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        description: b
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        window: b
+                            .get("window")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        remaining_percent: (frac * 100.0).clamp(0.0, 100.0),
+                        reset_time: b
+                            .get("reset_time")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string()),
+                    });
+                }
+            }
+            groups.push(AgyQuotaGroup {
+                name,
+                description,
+                buckets,
+            });
+        }
+    }
+
+    AgyQuotaSnapshot {
+        available: !groups.is_empty(),
+        groups,
+        fetched_at_ms: now_ms(),
+        error: None,
+    }
+}
+
+async fn fetch_gpt_quota_rpc(codex_bin: &Path) -> Result<GptQuotaSnapshot, String> {
+    let mut cmd = command_with_env(codex_bin);
+    cmd.args(["app-server", "--stdio"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+
+    let mut child = cmd.spawn().map_err(|e| format!("启动 codex app-server 失败: {e}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "无法打开 codex stdin".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "无法打开 codex stdout".to_string())?;
+
+    let payload = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"mymac-pulse","version":"0.1.0"}}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read","params":{}}"#,
+        "\n"
+    );
+    stdin
+        .write_all(payload.as_bytes())
+        .await
+        .map_err(|e| format!("写入 JSON-RPC 失败: {e}"))?;
+    let _ = stdin.flush().await;
+
+    let mut lines = TokioBufReader::new(stdout).lines();
+    let rpc_val = tokio::time::timeout(Duration::from_secs(8), async {
+        for _ in 0..30 {
+            if let Ok(Some(line)) = lines.next_line().await {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
+                    if val.get("id").and_then(|v| v.as_i64()) == Some(2) {
+                        return Ok(val);
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+        Err("未收到 account/rateLimits/read 响应".to_string())
+    })
+    .await
+    .map_err(|_| "codex app-server 配额查询超时".to_string())??;
+
+    let _ = child.kill().await;
+
+    let result = rpc_val
+        .get("result")
+        .ok_or_else(|| "RPC 响应缺少 result 字段".to_string())?;
+    let rl = result
+        .get("rateLimits")
+        .ok_or_else(|| "RPC 响应缺少 rateLimits 字段".to_string())?;
+
+    let parse_win = |obj: Option<&serde_json::Value>| -> Option<GptQuotaWindow> {
+        let o = obj?;
+        let used = o.get("usedPercent").and_then(|v| v.as_f64())?;
+        let mins = o
+            .get("windowDurationMins")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(300);
+        let resets_at = o.get("resetsAt").and_then(|v| v.as_u64());
+        Some(GptQuotaWindow {
+            window_minutes: mins,
+            used_percent: used.clamp(0.0, 100.0),
+            remaining_percent: (100.0 - used).clamp(0.0, 100.0),
+            resets_at_epoch: resets_at,
+        })
+    };
+
+    Ok(GptQuotaSnapshot {
+        available: true,
+        source: "live_rpc".to_string(),
+        plan_type: rl
+            .get("planType")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        ordinary_usage_allowed: result
+            .get("ordinaryUsageAllowed")
+            .and_then(|v| v.as_bool()),
+        primary: parse_win(rl.get("primary")),
+        secondary: parse_win(rl.get("secondary")),
+        credits_balance: rl
+            .get("credits")
+            .and_then(|c| c.get("balance"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        codex_in_path: is_codex_in_standard_path(),
+        codex_binary_path: Some(codex_bin.to_string_lossy().into_owned()),
+        fetched_at_ms: now_ms(),
+        error: None,
+    })
+}
+
+async fn fetch_gpt_quota() -> GptQuotaSnapshot {
+    let codex_bin = find_codex();
+    if let Some(ref bin) = codex_bin {
+        if let Ok(snap) = fetch_gpt_quota_rpc(bin).await {
+            return snap;
+        }
+    }
+
+    GptQuotaSnapshot {
+        available: false,
+        source: "unavailable".to_string(),
+        plan_type: None,
+        ordinary_usage_allowed: None,
+        primary: None,
+        secondary: None,
+        credits_balance: None,
+        codex_in_path: is_codex_in_standard_path(),
+        codex_binary_path: codex_bin.map(|p| p.to_string_lossy().into_owned()),
+        fetched_at_ms: now_ms(),
+        error: Some("无法从 codex-cli 拉取实时配额，请确认已登录 ChatGPT / Codex".to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn get_ai_quotas(
+    state: tauri::State<'_, Arc<AiUsageState>>,
+    force_refresh: bool,
+) -> Result<AiQuotasResponse, String> {
+    if !force_refresh {
+        if let Ok(guard) = state.cached_quotas.lock() {
+            if let Some(cached) = guard.as_ref() {
+                let age_ms = now_ms().saturating_sub(cached.agy.fetched_at_ms);
+                if age_ms < 5 * 60 * 1000 && (cached.agy.available || cached.gpt.available) {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+    }
+
+    let (agy, gpt) = tokio::join!(fetch_agy_quota(), fetch_gpt_quota());
+    let resp = AiQuotasResponse { agy, gpt };
+    if let Ok(mut guard) = state.cached_quotas.lock() {
+        *guard = Some(resp.clone());
+    }
+    Ok(resp)
+}
+
+fn parse_agy_transcript(path: &Path, conv_id: String, mtime_secs: u64, file_len: u64) -> CachedTranscript {
+    let mut turns = Vec::new();
+    let mut last_ts_ms = mtime_secs * 1000;
+    let mut primary_model = String::new();
+
+    if let Ok(file) = File::open(path) {
+        let reader = BufReader::new(file);
+        for line in reader.lines().map_while(Result::ok) {
+            if !line.contains("input_tokens") && !line.contains("output_tokens") {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
+                let input = val.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+                let cache = val
+                    .get("cache_read_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let output = val
+                    .get("output_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                if input == 0 && cache == 0 && output == 0 {
+                    continue;
+                }
+                let model = val
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("gemini")
+                    .to_string();
+                let ts_ms = val
+                    .get("created_at")
+                    .and_then(|v| v.as_str())
+                    .map(parse_rfc3339_approx_ms)
+                    .filter(|&t| t > 0)
+                    .unwrap_or(mtime_secs * 1000);
+                if ts_ms > last_ts_ms {
+                    last_ts_ms = ts_ms;
+                }
+                primary_model = model.clone();
+                turns.push((ts_ms, model, input, cache, output));
+            }
+        }
+    }
+
+    CachedTranscript {
+        mtime_secs,
+        file_len,
+        conv_id,
+        last_ts_ms,
+        primary_model,
+        turns,
+    }
+}
+
+fn collect_local_analytics(cache_mutex: &Mutex<HashMap<PathBuf, CachedTranscript>>) -> AiTokenAnalytics {
+    let now = now_ms();
+    let day_ms = 86_400_000u64;
+    let today_cutoff = now.saturating_sub(day_ms);
+    let d7_cutoff = now.saturating_sub(7 * day_ms);
+    let d30_cutoff = now.saturating_sub(30 * day_ms);
+
+    let mut agy_today = TokenWindowTotals::default();
+    let mut agy_7d = TokenWindowTotals::default();
+    let mut agy_30d = TokenWindowTotals::default();
+    let mut agy_all = TokenWindowTotals::default();
+
+    let mut gpt_today = TokenWindowTotals::default();
+    let mut gpt_7d = TokenWindowTotals::default();
+    let mut gpt_30d = TokenWindowTotals::default();
+    let mut gpt_all = TokenWindowTotals::default();
+
+    let mut model_map: HashMap<(String, String), (u64, u64, u64, u64)> = HashMap::new();
+    let mut project_map: HashMap<String, (u64, usize)> = HashMap::new();
+    let mut sessions: Vec<SessionUsageItem> = Vec::new();
+
+    // 1. Scan AGY transcripts
+    let brain_dir = home_dir().join(".gemini/antigravity/brain");
+    if let Ok(entries) = std::fs::read_dir(&brain_dir) {
+        let mut cache = cache_mutex.lock().unwrap_or_else(|e| e.into_inner());
+        for entry in entries.flatten() {
+            let conv_id = entry.file_name().to_string_lossy().into_owned();
+            let transcript_path = entry.path().join(".system_generated/logs/transcript.jsonl");
+            let Ok(meta) = std::fs::metadata(&transcript_path) else {
+                continue;
+            };
+            let mtime_secs = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let file_len = meta.len();
+
+            let parsed = match cache.get(&transcript_path) {
+                Some(c) if c.mtime_secs == mtime_secs && c.file_len == file_len => c.clone(),
+                _ => {
+                    let p = parse_agy_transcript(&transcript_path, conv_id.clone(), mtime_secs, file_len);
+                    cache.insert(transcript_path.clone(), p.clone());
+                    p
+                }
+            };
+
+            if parsed.turns.is_empty() {
+                continue;
+            }
+            let mut conv_total = 0u64;
+            let mut hit_today = false;
+            let mut hit_7d = false;
+            let mut hit_30d = false;
+
+            for (ts, model, input, cache_read, output) in &parsed.turns {
+                let total = input + cache_read + output;
+                conv_total += total;
+
+                agy_all.total_tokens += total;
+                agy_all.input_tokens += input;
+                agy_all.cache_read_tokens += cache_read;
+                agy_all.output_tokens += output;
+
+                if *ts >= d30_cutoff {
+                    hit_30d = true;
+                    agy_30d.total_tokens += total;
+                    agy_30d.input_tokens += input;
+                    agy_30d.cache_read_tokens += cache_read;
+                    agy_30d.output_tokens += output;
+                }
+                if *ts >= d7_cutoff {
+                    hit_7d = true;
+                    agy_7d.total_tokens += total;
+                    agy_7d.input_tokens += input;
+                    agy_7d.cache_read_tokens += cache_read;
+                    agy_7d.output_tokens += output;
+                }
+                if *ts >= today_cutoff {
+                    hit_today = true;
+                    agy_today.total_tokens += total;
+                    agy_today.input_tokens += input;
+                    agy_today.cache_read_tokens += cache_read;
+                    agy_today.output_tokens += output;
+                }
+
+                let m_entry = model_map
+                    .entry(("AGY".to_string(), model.clone()))
+                    .or_insert((0, 0, 0, 0));
+                m_entry.0 += total;
+                m_entry.1 += input;
+                m_entry.2 += cache_read;
+                m_entry.3 += output;
+            }
+
+            agy_all.session_count += 1;
+            if hit_30d {
+                agy_30d.session_count += 1;
+            }
+            if hit_7d {
+                agy_7d.session_count += 1;
+            }
+            if hit_today {
+                agy_today.session_count += 1;
+            }
+
+            sessions.push(SessionUsageItem {
+                provider: "AGY".to_string(),
+                id: parsed.conv_id.clone(),
+                title: format!("AGY 会话 {}", &parsed.conv_id[..parsed.conv_id.len().min(8)]),
+                model: parsed.primary_model.clone(),
+                total_tokens: conv_total,
+                updated_at_ms: parsed.last_ts_ms,
+            });
+        }
+    }
+
+    let agy_input_pool = agy_all.input_tokens + agy_all.cache_read_tokens;
+    let agy_cache_hit_rate = if agy_input_pool > 0 {
+        (agy_all.cache_read_tokens as f64 / agy_input_pool as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    // 2. Query Codex SQLite (strictly read-only)
+    let codex_db = home_dir().join(".codex/state_5.sqlite");
+    if codex_db.is_file() {
+        if let Ok(conn) = Connection::open_with_flags(
+            &codex_db,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) {
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT id, COALESCE(title, ''), COALESCE(cwd, ''), COALESCE(model, 'codex'), COALESCE(tokens_used, 0), COALESCE(updated_at_ms, 0), COALESCE(updated_at, 0) FROM threads ORDER BY COALESCE(updated_at_ms, updated_at * 1000) DESC",
+            ) {
+                let rows = stmt.query_map([], |row| {
+                    let id: String = row.get(0)?;
+                    let title: String = row.get(1)?;
+                    let cwd: String = row.get(2)?;
+                    let model: String = row.get(3)?;
+                    let tokens: i64 = row.get(4)?;
+                    let updated_ms: i64 = row.get(5)?;
+                    let updated_sec: i64 = row.get(6)?;
+                    Ok((id, title, cwd, model, tokens.max(0) as u64, updated_ms, updated_sec))
+                });
+                if let Ok(iter) = rows {
+                    for item in iter.flatten() {
+                        let (id, title, cwd, model, tokens, updated_ms, updated_sec) = item;
+                        let ts_ms = if updated_ms > 1_000_000_000_000 {
+                            updated_ms as u64
+                        } else if updated_sec > 1_000_000_000_000 {
+                            updated_sec as u64
+                        } else if updated_sec > 0 {
+                            updated_sec as u64 * 1000
+                        } else {
+                            0
+                        };
+
+                        gpt_all.total_tokens += tokens;
+                        gpt_all.session_count += 1;
+                        if ts_ms >= d30_cutoff {
+                            gpt_30d.total_tokens += tokens;
+                            gpt_30d.session_count += 1;
+                        }
+                        if ts_ms >= d7_cutoff {
+                            gpt_7d.total_tokens += tokens;
+                            gpt_7d.session_count += 1;
+                        }
+                        if ts_ms >= today_cutoff {
+                            gpt_today.total_tokens += tokens;
+                            gpt_today.session_count += 1;
+                        }
+
+                        let model_label = if model.is_empty() {
+                            "gpt-codex".to_string()
+                        } else {
+                            model
+                        };
+                        let m_entry = model_map
+                            .entry(("GPT".to_string(), model_label.clone()))
+                            .or_insert((0, 0, 0, 0));
+                        m_entry.0 += tokens;
+
+                        if !cwd.is_empty() {
+                            let p_entry = project_map.entry(cwd.clone()).or_insert((0, 0));
+                            p_entry.0 += tokens;
+                            p_entry.1 += 1;
+                        }
+
+                        sessions.push(SessionUsageItem {
+                            provider: "GPT".to_string(),
+                            id,
+                            title: if title.is_empty() {
+                                "Codex 会话".to_string()
+                            } else {
+                                title
+                            },
+                            model: model_label,
+                            total_tokens: tokens,
+                            updated_at_ms: ts_ms,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    let mut model_breakdown: Vec<ModelUsageItem> = model_map
+        .into_iter()
+        .map(|((provider, model), (total, input, cache, output))| ModelUsageItem {
+            provider,
+            model,
+            total_tokens: total,
+            input_tokens: input,
+            cache_read_tokens: cache,
+            output_tokens: output,
+        })
+        .collect();
+    model_breakdown.sort_by(|a, b| b.total_tokens.cmp(&a.total_tokens));
+
+    let mut project_leaderboard: Vec<ProjectUsageItem> = project_map
+        .into_iter()
+        .map(|(full_path, (total_tokens, session_count))| {
+            let project = Path::new(&full_path)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| full_path.clone());
+            ProjectUsageItem {
+                project,
+                full_path,
+                total_tokens,
+                session_count,
+            }
+        })
+        .collect();
+    project_leaderboard.sort_by(|a, b| b.total_tokens.cmp(&a.total_tokens));
+    project_leaderboard.truncate(12);
+
+    sessions.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+    sessions.truncate(20);
+
+    AiTokenAnalytics {
+        agy_today,
+        agy_7d,
+        agy_30d,
+        agy_all,
+        agy_cache_hit_rate,
+        gpt_today,
+        gpt_7d,
+        gpt_30d,
+        gpt_all,
+        model_breakdown,
+        project_leaderboard,
+        recent_sessions: sessions,
+    }
+}
+
+#[tauri::command]
+pub async fn get_ai_token_analytics(
+    state: tauri::State<'_, Arc<AiUsageState>>,
+) -> Result<AiTokenAnalytics, String> {
+    let state_arc = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || collect_local_analytics(&state_arc.transcript_cache))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn link_codex_cli_to_path() -> Result<String, String> {
+    let src = find_codex().ok_or_else(|| "未检测到本机 codex 二进制文件".to_string())?;
+    let target_dir = home_dir().join(".local/bin");
+    std::fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+    let dst = target_dir.join("codex");
+    if dst.exists() || dst.symlink_metadata().is_ok() {
+        return Ok(format!("{} 已存在", dst.display()));
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&src, &dst).map_err(|e| format!("创建软链失败: {e}"))?;
+    Ok(format!("已创建软链: {} -> {}", dst.display(), src.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_local_ai_analytics_reads_agy_and_codex() {
+        let cache = Mutex::new(HashMap::new());
+        let analytics = collect_local_analytics(&cache);
+        assert!(
+            analytics.agy_all.session_count > 0 || analytics.gpt_all.session_count > 0,
+            "Should read local AGY transcripts or Codex SQLite threads"
+        );
+    }
+}

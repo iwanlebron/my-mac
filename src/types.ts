@@ -1,0 +1,394 @@
+export interface ProcessBrief {
+  pid: number;
+  name: string;
+  cpu_usage: number;
+  memory_bytes: number;
+}
+
+export interface CpuMetrics {
+  brand: string;
+  total_usage: number;
+  p_cores: number;
+  e_cores: number;
+  p_core_avg: number;
+  e_core_avg: number;
+  per_core_usage: number[];
+  load_avg: [number, number, number];
+  uptime_secs: number;
+  top_processes: ProcessBrief[];
+}
+
+export interface MemoryMetrics {
+  total_bytes: number;
+  used_bytes: number;
+  available_bytes: number;
+  app_bytes: number;
+  wired_bytes: number;
+  compressed_bytes: number;
+  cached_bytes: number;
+  swap_total_bytes: number;
+  swap_used_bytes: number;
+  usage_percent: number;
+  pressure_level: "normal" | "warn" | "critical" | string;
+}
+
+export interface GpuMetrics {
+  model: string;
+  device_utilization: number;
+  renderer_utilization: number;
+  tiler_utilization: number;
+  in_use_memory_bytes: number;
+  alloc_memory_bytes: number;
+}
+
+export interface DiskVolume {
+  name: string;
+  mount_point: string;
+  total_bytes: number;
+  used_bytes: number;
+  available_bytes: number;
+  usage_percent: number;
+  is_internal: boolean;
+}
+
+export interface DiskMetrics {
+  volumes: DiskVolume[];
+  read_bytes_per_sec: number;
+  write_bytes_per_sec: number;
+  total_read_bytes: number;
+  total_write_bytes: number;
+}
+
+export interface NetworkMetrics {
+  interface_name: string;
+  local_ipv4: string;
+  rx_bytes_per_sec: number;
+  tx_bytes_per_sec: number;
+  total_rx_bytes: number;
+  total_tx_bytes: number;
+}
+
+export interface FanInfo {
+  id: number;
+  rpm: number;
+  min_rpm: number;
+  max_rpm: number;
+}
+
+export interface ThermalPowerMetrics {
+  soc_temp_avg_c: number;
+  soc_temp_max_c: number;
+  battery_temp_c: number | null;
+  fans: FanInfo[];
+  system_power_watts: number;
+  adapter_input_watts: number;
+  has_battery: boolean;
+  charge_percent: number;
+  is_charging: boolean;
+  external_connected: boolean;
+  cycle_count: number;
+  health_percent: number | null;
+  battery_condition: string;
+  adapter_watts: number | null;
+  adapter_name: string | null;
+}
+
+export interface SystemSnapshot {
+  timestamp_ms: number;
+  cpu: CpuMetrics;
+  memory: MemoryMetrics;
+  gpu: GpuMetrics;
+  disk: DiskMetrics;
+  network: NetworkMetrics;
+  thermal_power: ThermalPowerMetrics;
+}
+
+export interface TrayDisplayConfig {
+  mode: "icon_only" | "net" | "cpu" | "mem" | "gpu" | "temp" | string;
+  close_to_tray: boolean;
+}
+
+export interface SpeedTestProgress {
+  phase: "ping" | "download" | "upload" | "apple_nq" | "done" | "cancelled" | "error" | string;
+  current_mbps: number;
+  progress_pct: number;
+  ping_ms: number | null;
+  jitter_ms: number | null;
+  download_mbps: number | null;
+  upload_mbps: number | null;
+  responsiveness_rpm: number | null;
+  interface_name: string | null;
+  server_label: string;
+  samples: number[];
+  error: string | null;
+}
+
+export interface SpeedTestResult {
+  id: number;
+  timestamp_ms: number;
+  mode: string;
+  server_label: string;
+  ping_ms: number | null;
+  jitter_ms: number | null;
+  download_mbps: number;
+  upload_mbps: number;
+  responsiveness_rpm: number | null;
+  interface_name: string | null;
+}
+
+export interface BrewFormula {
+  name: string;
+  full_name: string;
+  desc: string;
+  homepage: string;
+  installed_version: string;
+  latest_version: string;
+  outdated: boolean;
+  pinned: boolean;
+  installed_on_request: boolean;
+  installed_as_dependency: boolean;
+  dependencies_count: number;
+}
+
+export interface BrewCask {
+  token: string;
+  name: string;
+  desc: string;
+  homepage: string;
+  installed_version: string;
+  latest_version: string;
+  outdated: boolean;
+}
+
+export interface BrewService {
+  name: string;
+  status: string;
+  user: string | null;
+  file: string | null;
+  exit_code: number | null;
+}
+
+export interface BrewOverview {
+  installed: boolean;
+  brew_path: string | null;
+  formulae: BrewFormula[];
+  casks: BrewCask[];
+  services: BrewService[];
+  cache_size_bytes: number;
+  error: string | null;
+}
+
+export interface BrewSearchResult {
+  formulae: string[];
+  casks: string[];
+}
+
+export interface BrewLogEvent {
+  action: string;
+  line: string;
+  stream: string;
+  done: boolean;
+  exit_code: number | null;
+}
+
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: string;
+  created: string;
+  compose_project: string | null;
+  cpu_perc: string | null;
+  mem_usage: string | null;
+  mem_perc: string | null;
+  net_io: string | null;
+  block_io: string | null;
+}
+
+export interface DockerComposeProject {
+  name: string;
+  status: string;
+  config_files: string;
+}
+
+export interface DockerImage {
+  id: string;
+  repository: string;
+  tag: string;
+  size: string;
+  created_since: string;
+}
+
+export interface DockerVolume {
+  name: string;
+  driver: string;
+  mountpoint: string;
+}
+
+export interface DockerDiskUsage {
+  kind: string;
+  total_count: string;
+  active: string;
+  size: string;
+  reclaimable: string;
+}
+
+export interface DockerOverview {
+  has_docker: boolean;
+  has_orbstack: boolean;
+  has_docker_desktop: boolean;
+  running: boolean;
+  engine_name: string;
+  server_version: string;
+  containers: DockerContainer[];
+  compose_projects: DockerComposeProject[];
+  images: DockerImage[];
+  volumes: DockerVolume[];
+  disk_usage: DockerDiskUsage[];
+  error: string | null;
+}
+
+export interface DockerLogEvent {
+  container: string;
+  line: string;
+  done: boolean;
+}
+
+export interface AgyQuotaBucket {
+  id: string;
+  name: string;
+  description: string;
+  window: string;
+  remaining_percent: number;
+  reset_time: string | null;
+}
+
+export interface AgyQuotaGroup {
+  name: string;
+  description: string;
+  buckets: AgyQuotaBucket[];
+}
+
+export interface AgyQuotaSnapshot {
+  available: boolean;
+  groups: AgyQuotaGroup[];
+  fetched_at_ms: number;
+  error: string | null;
+}
+
+export interface GptQuotaWindow {
+  window_minutes: number;
+  used_percent: number;
+  remaining_percent: number;
+  resets_at_epoch: number | null;
+}
+
+export interface GptQuotaSnapshot {
+  available: boolean;
+  source: string;
+  plan_type: string | null;
+  ordinary_usage_allowed: boolean | null;
+  primary: GptQuotaWindow | null;
+  secondary: GptQuotaWindow | null;
+  credits_balance: string | null;
+  codex_in_path: boolean;
+  codex_binary_path: string | null;
+  fetched_at_ms: number;
+  error: string | null;
+}
+
+export interface AiQuotasResponse {
+  agy: AgyQuotaSnapshot;
+  gpt: GptQuotaSnapshot;
+}
+
+export interface TokenWindowTotals {
+  total_tokens: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  output_tokens: number;
+  session_count: number;
+}
+
+export interface ModelUsageItem {
+  provider: string;
+  model: string;
+  total_tokens: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  output_tokens: number;
+}
+
+export interface ProjectUsageItem {
+  project: string;
+  full_path: string;
+  total_tokens: number;
+  session_count: number;
+}
+
+export interface SessionUsageItem {
+  provider: string;
+  id: string;
+  title: string;
+  model: string;
+  total_tokens: number;
+  updated_at_ms: number;
+}
+
+export interface AiTokenAnalytics {
+  agy_today: TokenWindowTotals;
+  agy_7d: TokenWindowTotals;
+  agy_30d: TokenWindowTotals;
+  agy_all: TokenWindowTotals;
+  agy_cache_hit_rate: number;
+  gpt_today: TokenWindowTotals;
+  gpt_7d: TokenWindowTotals;
+  gpt_30d: TokenWindowTotals;
+  gpt_all: TokenWindowTotals;
+  model_breakdown: ModelUsageItem[];
+  project_leaderboard: ProjectUsageItem[];
+  recent_sessions: SessionUsageItem[];
+}
+
+export interface EndpointProbe {
+  name: string;
+  category: string;
+  url: string;
+  reachable: boolean;
+  latency_ms: number | null;
+  status_code: number | null;
+  error: string | null;
+}
+
+export interface ConnectivityReport {
+  exit_ip: string | null;
+  exit_location: string | null;
+  exit_isp: string | null;
+  probes: EndpointProbe[];
+}
+
+export interface DevCacheItem {
+  id: string;
+  name: string;
+  category: string;
+  path: string;
+  size_bytes: number;
+  exists: boolean;
+  safe_note: string;
+}
+
+export interface ProjectArtifactItem {
+  path: string;
+  project_name: string;
+  kind: string;
+  size_bytes: number;
+  days_inactive: number;
+}
+
+export interface CleanSummary {
+  freed_bytes: number;
+  cleaned_count: number;
+  messages: string[];
+}

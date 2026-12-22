@@ -1,0 +1,197 @@
+import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  Activity,
+  Bot,
+  Box,
+  Gauge,
+  Package,
+  Settings,
+  Sparkles,
+} from "lucide-react";
+import { SystemSnapshot } from "./types";
+import { HardwareView } from "./views/HardwareView";
+import { NetworkView } from "./views/NetworkView";
+import { HomebrewView } from "./views/HomebrewView";
+import { DockerView } from "./views/DockerView";
+import { CleanerView } from "./views/CleanerView";
+import { AiUsageView } from "./views/AiUsageView";
+import { SettingsView } from "./views/SettingsView";
+
+type TabId = "hardware" | "network" | "homebrew" | "docker" | "cleaner" | "ai";
+
+const MainLayout: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<TabId>("hardware");
+  const [history, setHistory] = useState<SystemSnapshot[]>([]);
+
+  useEffect(() => {
+    document.documentElement.removeAttribute("data-theme");
+    invoke("set_window_theme", { theme: "system" }).catch(() => {});
+
+    invoke<SystemSnapshot[]>("get_metrics_history")
+      .then(setHistory)
+      .catch(() => {});
+
+    const u1 = listen<SystemSnapshot>("metrics://tick", (ev) => {
+      setHistory((prev) => {
+        const next = [...prev, ev.payload];
+        return next.length > 60 ? next.slice(next.length - 60) : next;
+      });
+    });
+
+    const u2 = listen<string>("app://navigate", (ev) => {
+      const target = ev.payload as TabId;
+      if (["hardware", "network", "homebrew", "docker", "cleaner", "ai"].includes(target)) {
+        setActiveTab(target);
+      }
+    });
+
+    return () => {
+      u1.then((f) => f());
+      u2.then((f) => f());
+    };
+  }, []);
+
+  const navGroups: Array<{
+    title: string;
+    items: Array<{ id: TabId; label: string; icon: React.ReactNode; iconColor: string }>;
+  }> = [
+    {
+      title: "系统监控",
+      items: [
+        {
+          id: "hardware",
+          label: "硬件概览",
+          icon: <Activity className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-green-bar)]",
+        },
+        {
+          id: "network",
+          label: "网络与测速",
+          icon: <Gauge className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-accent)]",
+        },
+      ],
+    },
+    {
+      title: "开发工具",
+      items: [
+        {
+          id: "homebrew",
+          label: "Homebrew",
+          icon: <Package className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-orange-bar)]",
+        },
+        {
+          id: "docker",
+          label: "Docker",
+          icon: <Box className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-teal-bar)]",
+        },
+        {
+          id: "cleaner",
+          label: "空间清理",
+          icon: <Sparkles className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-orange-bar)]",
+        },
+        {
+          id: "ai",
+          label: "AI 配额",
+          icon: <Bot className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-purple-bar)]",
+        },
+      ],
+    },
+  ];
+
+  const allItems = navGroups.flatMap((g) => g.items);
+
+  return (
+    <div className="flex h-screen w-screen bg-transparent overflow-hidden">
+      {/* Native macOS Translucent Vibrancy Sidebar */}
+      <aside
+        className="w-56 shrink-0 border-r border-[var(--mac-border)] flex flex-col justify-between"
+        style={{ background: "var(--mac-sidebar-tint)" }}
+      >
+        <div>
+          {/* Traffic lights clearance drag region */}
+          <div data-tauri-drag-region className="h-12 flex items-center justify-end px-3.5">
+            <span className="text-[11px] font-semibold tracking-tight text-[var(--mac-text-tertiary)] pointer-events-none">
+              MyMacPulse
+            </span>
+          </div>
+
+          <nav className="px-2.5 space-y-4">
+            {navGroups.map((group) => (
+              <div key={group.title} className="space-y-0.5">
+                <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--mac-text-tertiary)]">
+                  {group.title}
+                </div>
+                {group.items.map((item) => {
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => setActiveTab(item.id)}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition cursor-pointer ${
+                        active
+                          ? "bg-[var(--mac-accent)] text-white shadow-xs"
+                          : "text-[var(--mac-text)] hover:bg-[var(--mac-hover)]"
+                      }`}
+                    >
+                      <span className={active ? "text-white" : item.iconColor}>{item.icon}</span>
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </nav>
+        </div>
+
+        {/* Minimal macOS Settings entry */}
+        <div className="p-2.5 border-t border-[var(--mac-border)]">
+          <button
+            onClick={() => invoke("open_settings_window")}
+            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-[var(--mac-text-secondary)] hover:text-[var(--mac-text)] hover:bg-[var(--mac-hover)] transition cursor-pointer"
+          >
+            <Settings className="w-4 h-4" />
+            <span>设置</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Canvas */}
+      <main className="flex-1 flex flex-col min-w-0 bg-[var(--mac-canvas)]">
+        {/* macOS Unified Titlebar / Toolbar */}
+        <header
+          data-tauri-drag-region
+          className="h-12 shrink-0 flex items-center justify-between px-6 border-b border-[var(--mac-border)] backdrop-blur-xl"
+          style={{ background: "var(--mac-toolbar)" }}
+        >
+          <h1 className="text-[15px] font-semibold tracking-tight text-[var(--mac-text)] pointer-events-none">
+            {allItems.find((i) => i.id === activeTab)?.label}
+          </h1>
+        </header>
+
+        <div className="flex-1 overflow-y-auto px-6 py-5">
+          {activeTab === "hardware" && <HardwareView history={history} />}
+          {activeTab === "network" && <NetworkView history={history} />}
+          {activeTab === "homebrew" && <HomebrewView />}
+          {activeTab === "docker" && <DockerView />}
+          {activeTab === "cleaner" && <CleanerView />}
+          {activeTab === "ai" && <AiUsageView />}
+        </div>
+      </main>
+    </div>
+  );
+};
+
+export default function App() {
+  const isSettings =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("window") === "settings";
+
+  return isSettings ? <SettingsView /> : <MainLayout />;
+}

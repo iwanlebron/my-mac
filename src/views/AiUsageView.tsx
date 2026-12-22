@@ -1,0 +1,414 @@
+import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Bot, Clock, Link2, RefreshCw, Sparkles, Zap } from "lucide-react";
+import { AiQuotasResponse, AiTokenAnalytics } from "../types";
+import {
+  formatCountdownFromEpoch,
+  formatCountdownFromIso,
+  formatTokens,
+} from "../utils/format";
+
+export const AiUsageView: React.FC = () => {
+  const [quotas, setQuotas] = useState<AiQuotasResponse | null>(null);
+  const [analytics, setAnalytics] = useState<AiTokenAnalytics | null>(null);
+  const [loadingQuotas, setLoadingQuotas] = useState(true);
+  const [loadingAnalytics, setLoadingAnalytics] = useState(true);
+  const [period, setPeriod] = useState<"today" | "7d" | "30d" | "all">("7d");
+  const [toast, setToast] = useState<string | null>(null);
+
+  const loadQuotas = async (force = false) => {
+    setLoadingQuotas(true);
+    try {
+      const q = await invoke<AiQuotasResponse>("get_ai_quotas", { forceRefresh: force });
+      setQuotas(q);
+    } catch (e) {
+      setToast(`拉取 AI 配额失败: ${e}`);
+    } finally {
+      setLoadingQuotas(false);
+    }
+  };
+
+  const loadAnalytics = async () => {
+    setLoadingAnalytics(true);
+    try {
+      const a = await invoke<AiTokenAnalytics>("get_ai_token_analytics");
+      setAnalytics(a);
+    } catch (e) {
+      setToast(`读取本地 Token 统计失败: ${e}`);
+    } finally {
+      setLoadingAnalytics(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAnalytics();
+    loadQuotas(false);
+  }, []);
+
+  const handleLinkCodex = async () => {
+    try {
+      const msg = await invoke<string>("link_codex_cli_to_path");
+      setToast(msg);
+      loadQuotas(true);
+    } catch (e) {
+      setToast(`创建软链失败: ${e}`);
+    }
+  };
+
+  const agyBucket = analytics
+    ? period === "today"
+      ? analytics.agy_today
+      : period === "7d"
+        ? analytics.agy_7d
+        : period === "30d"
+          ? analytics.agy_30d
+          : analytics.agy_all
+    : null;
+
+  const gptBucket = analytics
+    ? period === "today"
+      ? analytics.gpt_today
+      : period === "7d"
+        ? analytics.gpt_7d
+        : period === "30d"
+          ? analytics.gpt_30d
+          : analytics.gpt_all
+    : null;
+
+  const barColor = (remaining: number) =>
+    remaining <= 15
+      ? "var(--mac-red-bar)"
+      : remaining <= 35
+        ? "var(--mac-orange-bar)"
+        : "var(--mac-green-bar)";
+
+  return (
+    <div className="space-y-4 pb-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-[14px] font-semibold text-[var(--mac-text)]">AI 配额与用量</h2>
+          <p className="text-xs text-[var(--mac-text-secondary)]">
+            实时官方剩余额度 (AGY + GPT/Codex) 与本地全量会话 Token 统计
+          </p>
+        </div>
+        <button
+          onClick={() => {
+            loadAnalytics();
+            loadQuotas(true);
+          }}
+          disabled={loadingQuotas}
+          className="mac-btn-secondary"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loadingQuotas ? "animate-spin" : ""}`} />
+          {loadingQuotas ? "正在同步实时配额..." : "立即刷新配额"}
+        </button>
+      </div>
+
+      {toast && (
+        <div
+          className="flex items-center justify-between rounded-xl px-3.5 py-2 text-xs font-medium"
+          style={{ background: "var(--mac-accent-soft)", color: "var(--mac-accent)" }}
+        >
+          <span>{toast}</span>
+          <button onClick={() => setToast(null)} className="hover:underline cursor-pointer">
+            关闭
+          </button>
+        </div>
+      )}
+
+      {/* Side-by-side Live Quota Cards */}
+      <div className="grid grid-cols-2 gap-4">
+        {/* AGY Card */}
+        <div className="mac-card p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2.5">
+              <div
+                className="p-1.5 rounded-lg"
+                style={{ background: "var(--mac-accent-soft)", color: "var(--mac-accent)" }}
+              >
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-[13px] font-semibold text-[var(--mac-text)]">AGY (Google Antigravity)</div>
+                <div className="text-[11px] text-[var(--mac-text-secondary)]">官方 CLI 实时剩余配额</div>
+              </div>
+            </div>
+            {quotas?.agy.available && (
+              <span
+                className="text-[10px] px-2 py-0.5 rounded-full font-medium"
+                style={{ background: "var(--mac-green-soft)", color: "var(--mac-green)" }}
+              >
+                在线实时
+              </span>
+            )}
+          </div>
+
+          {loadingQuotas && !quotas ? (
+            <div className="py-8 text-center text-xs text-[var(--mac-text-secondary)]">
+              正在通过 agy usage 拉取实时额度 (约 10s)...
+            </div>
+          ) : quotas?.agy.available ? (
+            <div className="space-y-3.5">
+              {quotas.agy.groups.map((group) => (
+                <div key={group.name} className="space-y-2">
+                  <div className="text-xs font-semibold text-[var(--mac-text)]">{group.name}</div>
+                  {group.buckets.map((b) => (
+                    <div key={b.id} className="mac-subcard p-2.5">
+                      <div className="flex items-center justify-between text-xs mb-1">
+                        <span className="text-[var(--mac-text-secondary)]">
+                          {b.window === "5h" ? "5 小时窗口剩余" : "每周限额剩余"}
+                        </span>
+                        <span className="font-semibold tabular-nums text-[var(--mac-text)]">
+                          {b.remaining_percent.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full overflow-hidden" style={{ background: "var(--mac-track)" }}>
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{ width: `${b.remaining_percent}%`, background: barColor(b.remaining_percent) }}
+                        />
+                      </div>
+                      <div className="mt-1 flex items-center gap-1 text-[10px] text-[var(--mac-text-tertiary)]">
+                        <Clock className="w-3 h-3" />
+                        <span>{formatCountdownFromIso(b.reset_time)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="py-6 text-xs" style={{ color: "var(--mac-red)" }}>
+              {quotas?.agy.error ?? "暂无 AGY 配额数据"}
+            </div>
+          )}
+        </div>
+
+        {/* GPT / Codex Card */}
+        <div className="mac-card p-4 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className="p-1.5 rounded-lg"
+                  style={{ background: "var(--mac-green-soft)", color: "var(--mac-green)" }}
+                >
+                  <Bot className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-[13px] font-semibold text-[var(--mac-text)]">GPT / OpenAI Codex</div>
+                  <div className="text-[11px] text-[var(--mac-text-secondary)]">codex-cli 官方 JSON-RPC 实时配额</div>
+                </div>
+              </div>
+              {quotas?.gpt.plan_type && (
+                <span
+                  className="text-[10px] uppercase px-2 py-0.5 rounded-full font-semibold"
+                  style={{ background: "var(--mac-green-soft)", color: "var(--mac-green)" }}
+                >
+                  {quotas.gpt.plan_type}
+                </span>
+              )}
+            </div>
+
+            {loadingQuotas && !quotas ? (
+              <div className="py-8 text-center text-xs text-[var(--mac-text-secondary)]">
+                正在查询 Codex 实时配额...
+              </div>
+            ) : quotas?.gpt.available ? (
+              <div className="space-y-3">
+                {quotas.gpt.primary && (
+                  <div className="mac-subcard p-3">
+                    <div className="flex items-center justify-between text-xs mb-1.5">
+                      <span className="text-[var(--mac-text-secondary)]">
+                        {Math.round(quotas.gpt.primary.window_minutes / 60)} 小时窗口剩余
+                      </span>
+                      <span className="font-semibold tabular-nums text-[var(--mac-text)]">
+                        {quotas.gpt.primary.remaining_percent.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="h-2.5 rounded-full overflow-hidden" style={{ background: "var(--mac-track)" }}>
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{
+                          width: `${quotas.gpt.primary.remaining_percent}%`,
+                          background: barColor(quotas.gpt.primary.remaining_percent),
+                        }}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--mac-text-tertiary)]">
+                      <span className="flex items-center gap-1">
+                        <Clock className="w-3 h-3" /> {formatCountdownFromEpoch(quotas.gpt.primary.resets_at_epoch)}
+                      </span>
+                      <span>已用 {quotas.gpt.primary.used_percent.toFixed(0)}%</span>
+                    </div>
+                  </div>
+                )}
+
+                {quotas.gpt.secondary && (
+                  <div className="mac-subcard p-3">
+                    <div className="flex items-center justify-between text-xs mb-1.5">
+                      <span className="text-[var(--mac-text-secondary)]">7 天周限额剩余</span>
+                      <span className="font-semibold tabular-nums text-[var(--mac-text)]">
+                        {quotas.gpt.secondary.remaining_percent.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="h-2.5 rounded-full overflow-hidden" style={{ background: "var(--mac-track)" }}>
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{
+                          width: `${quotas.gpt.secondary.remaining_percent}%`,
+                          background: barColor(quotas.gpt.secondary.remaining_percent),
+                        }}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--mac-text-tertiary)]">
+                      <span className="flex items-center gap-1">
+                        <Clock className="w-3 h-3" /> {formatCountdownFromEpoch(quotas.gpt.secondary.resets_at_epoch)}
+                      </span>
+                      <span>已用 {quotas.gpt.secondary.used_percent.toFixed(0)}%</span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between text-xs text-[var(--mac-text-secondary)] px-1 pt-1">
+                  <span>额外 Credits 余额</span>
+                  <span className="tabular-nums font-medium text-[var(--mac-text)]">
+                    {quotas.gpt.credits_balance ?? "0"}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="py-6 text-xs" style={{ color: "var(--mac-red)" }}>
+                {quotas?.gpt.error ?? "未检测到 Codex 配额"}
+              </div>
+            )}
+          </div>
+
+          {quotas?.gpt && !quotas.gpt.codex_in_path && quotas.gpt.codex_binary_path && (
+            <div className="mt-3 pt-3 border-t border-[var(--mac-divider)] flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-[var(--mac-text-secondary)]">检测到内置 codex-cli 未加入终端 PATH</span>
+              <button onClick={handleLinkCodex} className="mac-btn-secondary py-1 px-2 text-[11px] shrink-0">
+                <Link2 className="w-3 h-3" /> 软链到 ~/.local/bin
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Token Analytics Summary */}
+      <div className="mac-card p-4">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4" style={{ color: "var(--mac-orange)" }} />
+            <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">本地 Token 消耗统计</h3>
+          </div>
+          <div className="mac-segmented">
+            {[
+              { id: "today", label: "今日" },
+              { id: "7d", label: "近 7 天" },
+              { id: "30d", label: "近 30 天" },
+              { id: "all", label: "全部历史" },
+            ].map((p) => (
+              <button
+                key={p.id}
+                onClick={() => setPeriod(p.id as typeof period)}
+                className={`mac-segment-btn ${period === p.id ? "mac-segment-btn-active" : ""}`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {loadingAnalytics && !analytics ? (
+          <div className="py-6 text-center text-xs text-[var(--mac-text-secondary)]">
+            正在聚合本地 AGY 与 Codex 历史日志...
+          </div>
+        ) : (
+          <div className="grid grid-cols-4 gap-3">
+            <div className="mac-subcard p-3">
+              <div className="text-[11px] text-[var(--mac-text-secondary)]">AGY 总 Token</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums" style={{ color: "var(--mac-accent)" }}>
+                {formatTokens(agyBucket?.total_tokens ?? 0)}
+              </div>
+              <div className="text-[10px] text-[var(--mac-text-tertiary)] tabular-nums">
+                {agyBucket?.session_count ?? 0} 个会话 · 输出 {formatTokens(agyBucket?.output_tokens ?? 0)}
+              </div>
+            </div>
+            <div className="mac-subcard p-3">
+              <div className="text-[11px] text-[var(--mac-text-secondary)]">AGY 缓存命中率</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums" style={{ color: "var(--mac-green)" }}>
+                {(analytics?.agy_cache_hit_rate ?? 0).toFixed(1)}%
+              </div>
+              <div className="text-[10px] text-[var(--mac-text-tertiary)] tabular-nums">
+                命中 {formatTokens(agyBucket?.cache_read_tokens ?? 0)} Tokens
+              </div>
+            </div>
+            <div className="mac-subcard p-3">
+              <div className="text-[11px] text-[var(--mac-text-secondary)]">GPT / Codex 总 Token</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums" style={{ color: "var(--mac-purple)" }}>
+                {formatTokens(gptBucket?.total_tokens ?? 0)}
+              </div>
+              <div className="text-[10px] text-[var(--mac-text-tertiary)] tabular-nums">
+                {gptBucket?.session_count ?? 0} 个线程
+              </div>
+            </div>
+            <div className="mac-subcard p-3">
+              <div className="text-[11px] text-[var(--mac-text-secondary)]">双平台合计</div>
+              <div className="mt-1 text-xl font-semibold text-[var(--mac-text)] tabular-nums">
+                {formatTokens((agyBucket?.total_tokens ?? 0) + (gptBucket?.total_tokens ?? 0))}
+              </div>
+              <div className="text-[10px] text-[var(--mac-text-tertiary)] tabular-nums">
+                共 {(agyBucket?.session_count ?? 0) + (gptBucket?.session_count ?? 0)} 条本地会话
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Model Breakdown */}
+      <div className="mac-card p-4">
+        <h4 className="text-xs font-semibold text-[var(--mac-text)] mb-3">各模型 Token 消耗排行</h4>
+        <div className="grid grid-cols-2 gap-x-6 gap-y-3 max-h-64 overflow-y-auto pr-1">
+          {(analytics?.model_breakdown ?? []).slice(0, 12).map((m) => {
+            const maxTok = Math.max(1, analytics?.model_breakdown[0]?.total_tokens ?? 1);
+            const pct = (m.total_tokens / maxTok) * 100;
+            const isAgy = m.provider === "AGY";
+            return (
+              <div key={`${m.provider}-${m.model}`} className="text-xs">
+                <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className="text-[9px] px-1.5 py-0.5 rounded font-semibold"
+                      style={
+                        isAgy
+                          ? { background: "var(--mac-accent-soft)", color: "var(--mac-accent)" }
+                          : { background: "var(--mac-green-soft)", color: "var(--mac-green)" }
+                      }
+                    >
+                      {m.provider}
+                    </span>
+                    <span className="text-[var(--mac-text)] truncate">{m.model}</span>
+                  </div>
+                  <span className="tabular-nums text-[var(--mac-text-secondary)] font-medium shrink-0 ml-2">
+                    {formatTokens(m.total_tokens)}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--mac-track)" }}>
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${pct}%`,
+                      background: isAgy ? "var(--mac-accent)" : "var(--mac-green-bar)",
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
