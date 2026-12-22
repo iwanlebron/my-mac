@@ -172,7 +172,9 @@ export const AiUsageView: React.FC = () => {
             </div>
           ) : quotas?.agy?.available ? (
             <div className="space-y-3.5">
-              {quotas.agy.groups.map((group) => (
+              {quotas.agy.groups
+                .filter((group) => !/claude/i.test(group.name))
+                .map((group) => (
                 <div key={group.name} className="space-y-2">
                   <div className="text-xs font-semibold text-[var(--mac-text)]">{group.name}</div>
                   {group.buckets.map((b) => (
@@ -294,13 +296,6 @@ export const AiUsageView: React.FC = () => {
                     </div>
                   </div>
                 )}
-
-                <div className="flex items-center justify-between text-xs text-[var(--mac-text-secondary)] px-1 pt-1">
-                  <span>{t("额外 Credits 余额")}</span>
-                  <span className="tabular-nums font-medium text-[var(--mac-text)]">
-                    {quotas.gpt.credits_balance ?? "0"}
-                  </span>
-                </div>
               </div>
             ) : (
               <div className="py-6 text-xs" style={{ color: "var(--mac-red)" }}>

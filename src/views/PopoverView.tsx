@@ -237,20 +237,13 @@ export const PopoverView: React.FC = () => {
   const gpt = devStatus.quotas?.gpt;
   const aiItems: Array<{ label: string; w5: number | null; wk: number | null }> = [];
   if (agy?.available) {
-    const g0 = agy.groups[0];
-    if (g0) {
+    const geminiGroup =
+      agy.groups.find((g) => !/claude/i.test(g.name)) ?? agy.groups[0];
+    if (geminiGroup) {
       aiItems.push({
         label: "Gemini",
-        w5: g0.buckets.find((b) => b.window === "5h")?.remaining_percent ?? null,
-        wk: g0.buckets.find((b) => b.window === "weekly")?.remaining_percent ?? null,
-      });
-    }
-    const g1 = agy.groups[1];
-    if (g1) {
-      aiItems.push({
-        label: "Claude/GPT",
-        w5: g1.buckets.find((b) => b.window === "5h")?.remaining_percent ?? null,
-        wk: g1.buckets.find((b) => b.window === "weekly")?.remaining_percent ?? null,
+        w5: geminiGroup.buckets.find((b) => b.window === "5h")?.remaining_percent ?? null,
+        wk: geminiGroup.buckets.find((b) => b.window === "weekly")?.remaining_percent ?? null,
       });
     }
   }

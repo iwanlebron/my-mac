@@ -30,7 +30,6 @@ export const english = {
   "小时窗口剩余": "-hour quota remaining",
   "已用": "Used",
   "7 天周限额剩余": "7-day quota remaining",
-  "额外 Credits 余额": "Credit balance",
   "未检测到 Codex 配额": "Codex quota unavailable",
   "检测到内置 codex-cli 未加入终端 PATH": "The bundled codex-cli is missing from your PATH.",
   "软链到 ~/.local/bin": "Link to ~/.local/bin",
