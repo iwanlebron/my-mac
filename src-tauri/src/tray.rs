@@ -2,6 +2,7 @@ use crate::ai_usage::{AiQuotasResponse, AiUsageState};
 use crate::brew::BrewService;
 use crate::docker::DockerEngine;
 use crate::i18n::tr;
+use crate::metrics::{format_tray_title, SystemSnapshot, TrayDisplayConfig};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -31,6 +32,7 @@ pub struct TrayMenuState {
     docker: Mutex<Option<DockerEngine>>,
     quotas: Mutex<Option<AiQuotasResponse>>,
     last_hidden_at: Mutex<Option<Instant>>,
+    last_rendered_mode: Mutex<String>,
 }
 
 impl TrayMenuState {
@@ -243,9 +245,57 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<Arc<TrayMenuState>> {
         docker: Mutex::new(None),
         quotas: Mutex::new(None),
         last_hidden_at: Mutex::new(None),
+        last_rendered_mode: Mutex::new("icon_only".to_string()),
     });
     (state.localize)();
     Ok(state)
+}
+
+pub fn update_tray_display(app: &AppHandle, snap: &SystemSnapshot, cfg: &TrayDisplayConfig) {
+    let Some(tray) = app.tray_by_id(MAIN_TRAY_ID) else {
+        return;
+    };
+
+    if cfg.mode == "net" {
+        if let Some(img) = crate::tray_icon::render_net_icon(
+            snap.network.tx_bytes_per_sec,
+            snap.network.rx_bytes_per_sec,
+        ) {
+            let _ = tray.set_icon_templated(Some(img));
+            let _ = tray.set_title(Some(""));
+            if let Some(state) = app.try_state::<Arc<TrayMenuState>>() {
+                if let Ok(mut guard) = state.last_rendered_mode.lock() {
+                    *guard = "net".to_string();
+                }
+            }
+            return;
+        }
+    }
+
+    let mode_changed = app
+        .try_state::<Arc<TrayMenuState>>()
+        .and_then(|s| s.last_rendered_mode.lock().ok().map(|m| *m != cfg.mode))
+        .unwrap_or(true);
+
+    if mode_changed {
+        let icon = match cfg.mode.as_str() {
+            "cpu" => crate::tray_icon::render_cpu_icon(),
+            "mem" => crate::tray_icon::render_mem_icon(),
+            "gpu" => crate::tray_icon::render_gpu_icon(),
+            "temp" => crate::tray_icon::render_temp_icon(),
+            _ => Image::from_bytes(include_bytes!("../icons/tray.png")).ok(),
+        };
+        if let Some(img) = icon {
+            let _ = tray.set_icon_templated(Some(img));
+        }
+        if let Some(state) = app.try_state::<Arc<TrayMenuState>>() {
+            if let Ok(mut guard) = state.last_rendered_mode.lock() {
+                *guard = cfg.mode.clone();
+            }
+        }
+    }
+
+    let _ = tray.set_title(Some(&format_tray_title(snap, cfg)));
 }
 
 fn emit_dev_status(app: &AppHandle) {

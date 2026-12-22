@@ -7,6 +7,7 @@ mod i18n;
 mod metrics;
 mod speedtest;
 mod tray;
+mod tray_icon;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +18,7 @@ use ai_usage::AiUsageState;
 use brew::BrewState;
 use docker::DockerState;
 use i18n::tr;
-use metrics::{format_tray_title, HardwareSampler, MetricsState};
+use metrics::{HardwareSampler, MetricsState};
 use speedtest::SpeedTestState;
 
 fn update_language(app: &AppHandle) {
@@ -235,15 +236,13 @@ pub fn run() {
                         let app = handle.clone();
                         // Read the latest display setting when the main thread applies the update.
                         let update = handle.run_on_main_thread(move || {
-                            if let Some(t) = app.tray_by_id(tray::MAIN_TRAY_ID) {
-                                let metrics = app.state::<Arc<MetricsState>>();
-                                let cfg = metrics
-                                    .tray_config
-                                    .lock()
-                                    .map(|c| c.clone())
-                                    .unwrap_or_default();
-                                let _ = t.set_title(Some(&format_tray_title(&snap, &cfg)));
-                            }
+                            let metrics = app.state::<Arc<MetricsState>>();
+                            let cfg = metrics
+                                .tray_config
+                                .lock()
+                                .map(|c| c.clone())
+                                .unwrap_or_default();
+                            tray::update_tray_display(&app, &snap, &cfg);
                         });
                         if update.is_err() {
                             break;

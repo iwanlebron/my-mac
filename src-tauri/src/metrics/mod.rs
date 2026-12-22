@@ -202,7 +202,7 @@ impl HardwareSampler {
     }
 }
 
-fn format_compact_speed(bps: f64) -> String {
+pub fn format_compact_speed(bps: f64) -> String {
     let v = bps.max(0.0);
     if v >= 1_073_741_824.0 {
         format!("{:.1}G/s", v / 1_073_741_824.0)
@@ -265,10 +265,11 @@ pub fn set_tray_config(
         .ok()
         .and_then(|h| h.back().cloned());
     if let Some(snap) = latest {
-        let title = format_tray_title(&snap, &config);
-        if let Some(t) = app.tray_by_id(crate::tray::MAIN_TRAY_ID) {
-            let _ = t.set_title(Some(&title));
-        }
+        let app_handle = app.clone();
+        let cfg_clone = config.clone();
+        let _ = app.run_on_main_thread(move || {
+            crate::tray::update_tray_display(&app_handle, &snap, &cfg_clone);
+        });
     }
     if i18n::apply(config.language) {
         crate::update_language(&app);
