@@ -1,19 +1,23 @@
 <p align="center">
-  <img src="src-tauri/icons/128x128.png" width="88" height="88" alt="MyMacPulse 应用图标">
+  <img src="src-tauri/icons/128x128.png" width="88" height="88" alt="MyMacPulse app icon">
 </p>
 
 <h1 align="center">MyMacPulse</h1>
 
 <p align="center">
-  面向 Apple Silicon Mac 的菜单栏监控与开发工具管理应用<br>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  System monitoring and developer tools for Apple Silicon Macs<br>
   <strong>macOS · Tauri 2 · Rust · React 19</strong> · <a href="LICENSE">MIT License</a>
 </p>
 
-MyMacPulse 可以把网速、CPU、内存、GPU 占用或芯片温度放在 macOS 菜单栏。打开主窗口，可以查看硬件负载曲线、诊断网络、管理 Homebrew 和 Docker，也可以查看 Codex 与 Antigravity 的配额和用量。
+Choose one metric to display in the macOS menu bar with MyMacPulse. Track network speed, chip temperature, or how much CPU, memory, or GPU capacity you're using. Open the main window to explore hardware trends, troubleshoot network connections, manage Homebrew and Docker, and check your Codex and Antigravity quotas and usage.
 
-## 从源码运行
+## Run from source
 
-在 Apple Silicon Mac 上准备好 Xcode Command Line Tools、Rust 稳定版（含 Cargo）和 Bun。项目已包含 Tauri CLI，首次运行会编译 Rust 依赖。
+On an Apple Silicon Mac, install Xcode Command Line Tools, stable Rust with Cargo, and Bun. The project includes the Tauri CLI. The first launch compiles the Rust dependencies.
 
 ```bash
 git clone https://github.com/iwanlebron/my-mac.git
@@ -22,38 +26,38 @@ bun install --frozen-lockfile
 bun run tauri dev
 ```
 
-启动后打开「设置」，在「顶部菜单栏显示」中选择一个指标。想在关闭窗口后继续查看数据，可以把「关闭主窗口时」设为「退居菜单栏常驻」。
+The app interface is currently in Simplified Chinese. Open **设置** (Settings) and choose a metric under **顶部菜单栏显示** (Menu bar display). To keep monitoring after you close the window, set **关闭主窗口时** (When closing the main window) to **退居菜单栏常驻** (Keep running in the menu bar).
 
-Homebrew、Docker 和 AI 命令行工具按需安装。只看硬件指标时可以跳过这些工具。
+Homebrew, Docker, and the AI command-line tools are optional. You can monitor hardware without installing them.
 
-## 功能
+## Features
 
-| 模块 | 可以做什么 |
+| View | What you can do |
 | --- | --- |
-| 硬件概览 | 查看 CPU 各核心负载、GPU 占用、内存压力、磁盘空间，以及机型支持的温度、风扇和功耗读数。 |
-| 网络与测速 | 查看当前网卡的上下行流量，检测开发服务的连通性，调用 macOS 自带的 `networkQuality` 测量带宽和响应能力。 |
-| Homebrew | 搜索和安装 Formula 或 Cask，查看待升级软件，启停后台服务，跟踪命令输出。 |
-| Docker | 启停容器和 Compose 项目，查看实时日志，进入容器终端，管理镜像和数据卷。需要可用的 Docker CLI 和运行中的引擎。 |
-| 空间清理 | 扫描开发工具缓存和项目中的 `target`、`node_modules`、`.next` 目录，按占用空间选择清理项。 |
-| AI 配额与用量 | 通过已登录的 `codex` 和 `agy` 查询配额，按今天、近 7 天、近 30 天或全部时间查看本机 Token 用量。 |
+| Hardware | Track per-core CPU load, GPU usage, memory pressure, and disk space. Temperature, fan speed, and power readings depend on your Mac model. |
+| Network | Watch live upload and download rates, check connectivity to developer services, and measure bandwidth and responsiveness with the built-in macOS `networkQuality` tool. |
+| Homebrew | Find and install formulae and casks, review available upgrades, start or stop services, and follow command output. |
+| Docker | Start and stop containers and Compose projects, stream logs, open a shell in a container, and manage images and volumes. Requires the Docker CLI and a running Docker engine. |
+| Disk cleanup | Scan developer caches and project directories such as `target`, `node_modules`, and `.next`. Review their sizes and choose what to remove. |
+| AI quotas and usage | Check quotas through signed-in `codex` and `agy` clients. View local token totals for today, the last 7 or 30 days, or all time. |
 
-## 数据来源与使用注意事项
+## Data sources and usage notes
 
-- **网络诊断**　打开「网络与测速」会自动访问 GitHub、Homebrew、Docker Hub、npm、crates.io、Go Proxy 和 ChatGPT，并通过 Cloudflare 查询网络出口信息。点击「开始测速」才会产生带宽测试流量。最近 15 次测速结果保存在内存中，退出应用后清空。
-- **AI 用量**　菜单栏会定期刷新配额。历史用量来自本机的 Antigravity 会话日志和以只读方式打开的 `~/.codex/state_5.sqlite`。Codex 按会话最后更新时间归入统计窗口，跨天会话的累计用量可能集中在最后一天。分享截图前请留意会话标题、项目路径和 IP 地址。
-- **清理与删除**　清理项目产物会直接删除所选目录，之后可能需要重新安装依赖或编译。删除 Docker 数据卷前，请确认其中没有需要保留的数据。
-- **Brewfile 导出**　当前界面使用固定的本机路径。在其他 Mac 上可先进入目标目录，运行 `brew bundle dump --file=./Brewfile` 导出。
+- **Network diagnostics** run when you open the Network view. The app contacts GitHub, Homebrew, Docker Hub, npm, crates.io, Go Proxy, and ChatGPT, and queries Cloudflare for public IP and network information. The bandwidth test runs only when you click **开始测速** (Start test). The last 15 results stay in memory until you quit.
+- **AI quotas** refresh periodically in the menu bar. Usage statistics come from local Antigravity session logs and a read-only connection to `~/.codex/state_5.sqlite`. MyMacPulse counts each Codex session's full token total on the date it was last updated, even if it spanned several days. Check screenshots for session titles, project paths, and IP addresses before sharing.
+- **Disk cleanup** deletes the selected project directories directly. You may need to reinstall dependencies or rebuild afterward. Back up any data you need before deleting Docker volumes.
+- **Brewfile export** currently uses a fixed path in the app. To export on another Mac, open the destination directory in Terminal and run `brew bundle dump --file=./Brewfile`.
 
-## 构建与测试
+## Build and test
 
-| 命令 | 用途 |
+| Command | Purpose |
 | --- | --- |
-| `bun run tauri build` | 编译并打包桌面应用，默认输出到 `src-tauri/target/release/bundle/`。 |
-| `bun run build` | 运行 TypeScript 检查并构建前端。 |
-| `cargo test --locked --manifest-path src-tauri/Cargo.toml` | 运行 Rust 测试。部分测试依赖本机硬件和已有的 AI 会话记录，真实带宽测试默认跳过。 |
+| `bun run tauri build` | Build and package the desktop app. The default output directory is `src-tauri/target/release/bundle/`. |
+| `bun run build` | Type-check and build the frontend. |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Run the Rust tests. Some tests require local hardware and existing AI session data. The live bandwidth test is skipped by default. |
 
-只运行 `bun run dev` 会启动 Vite 页面。硬件采集、菜单栏和本机命令需要通过 `bun run tauri dev` 启动桌面应用。
+`bun run dev` starts the Vite frontend alone. Use `bun run tauri dev` for hardware monitoring, menu bar integration, and local commands.
 
-## 许可证
+## License
 
-本项目采用 [MIT 许可证](LICENSE)，版权归 iwanlebron 所有。
+[MIT License](LICENSE) · Copyright © 2026 iwanlebron
