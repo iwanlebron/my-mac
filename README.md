@@ -15,6 +15,11 @@
 
 Choose one metric to display in the macOS menu bar with MyMacPulse. Track network speed, chip temperature, or how much CPU, memory, or GPU capacity you're using. Open the main window to explore hardware trends, test network speed, manage Homebrew and Docker, and check your Codex and Antigravity quotas and usage.
 
+<p align="center">
+  <a href="docs/screenshots/en/hardware.png"><img src="docs/screenshots/en/hardware.png" width="69%" alt="Hardware overview with per-core CPU load, memory pressure, GPU usage and disk activity"></a>
+  <a href="docs/screenshots/en/menu-bar.png"><img src="docs/screenshots/en/menu-bar.png" width="29%" alt="Menu bar panel with live hardware readings, network speeds and service status"></a>
+</p>
+
 ## Run from source
 
 On your Mac, install Xcode Command Line Tools, stable Rust with Cargo, and Bun. The project includes the Tauri CLI. The first launch compiles the Rust dependencies. Some hardware metrics require Apple Silicon.
@@ -42,6 +47,11 @@ Homebrew, Docker, and the AI command-line tools are optional. You can monitor ha
 | Docker | Start and stop containers and Compose projects, stream logs, open a shell in a container, and manage images and volumes. Requires the Docker CLI and a running Docker engine. |
 | Disk cleanup | Scan developer caches and project directories such as `target`, `node_modules`, and `.next`. Review their sizes and choose what to remove. |
 | AI quotas and usage | Check quotas through signed-in `codex` and `agy` clients. View local token totals for today, the last 7 or 30 days, or all time. |
+
+<p align="center">
+  <a href="docs/screenshots/en/network.png"><img src="docs/screenshots/en/network.png" width="49%" alt="Live upload and download rates with the macOS speed test ready to start"></a>
+  <a href="docs/screenshots/en/homebrew.png"><img src="docs/screenshots/en/homebrew.png" width="49%" alt="Homebrew package list with installed versions, filters and update controls"></a>
+</p>
 
 ## Data sources and usage notes
 

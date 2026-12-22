@@ -15,6 +15,11 @@
 
 MyMacPulse 可以把网速、CPU、内存、GPU 占用或芯片温度放在 macOS 菜单栏。打开主窗口，可以查看硬件负载曲线、测试网速、管理 Homebrew 和 Docker，也可以查看 Codex 与 Antigravity 的配额和用量。
 
+<p align="center">
+  <a href="docs/screenshots/zh-CN/hardware.png"><img src="docs/screenshots/zh-CN/hardware.png" width="69%" alt="硬件概览中的 CPU 各核心负载、内存压力、GPU 占用和磁盘读写曲线"></a>
+  <a href="docs/screenshots/zh-CN/menu-bar.png"><img src="docs/screenshots/zh-CN/menu-bar.png" width="29%" alt="菜单栏面板中的硬件读数、实时网速和服务状态"></a>
+</p>
+
 ## 从源码运行
 
 在 Mac 上准备好 Xcode Command Line Tools、Rust 稳定版（含 Cargo）和 Bun。项目已包含 Tauri CLI，首次运行会编译 Rust 依赖。部分硬件指标仅适用于 Apple Silicon。
@@ -42,6 +47,11 @@ Homebrew、Docker 和 AI 命令行工具按需安装。只看硬件指标时可�
 | Docker | 启停容器和 Compose 项目，查看实时日志，进入容器终端，管理镜像和数据卷。需要可用的 Docker CLI 和运行中的引擎。 |
 | 空间清理 | 扫描开发工具缓存和项目中的 `target`、`node_modules`、`.next` 目录，按占用空间选择清理项。 |
 | AI 配额与用量 | 通过已登录的 `codex` 和 `agy` 查询配额，按今天、近 7 天、近 30 天或全部时间查看本机 Token 用量。 |
+
+<p align="center">
+  <a href="docs/screenshots/zh-CN/network.png"><img src="docs/screenshots/zh-CN/network.png" width="49%" alt="网络与测速页面中的实时上下行流量曲线和测速入口"></a>
+  <a href="docs/screenshots/zh-CN/homebrew.png"><img src="docs/screenshots/zh-CN/homebrew.png" width="49%" alt="Homebrew 已安装软件列表、版本信息、筛选和升级操作"></a>
+</p>
 
 ## 数据来源与使用注意事项
 
