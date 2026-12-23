@@ -373,6 +373,16 @@ async fn fetch_agy_quota() -> AgyQuotaSnapshot {
                     });
                 }
             }
+            buckets.sort_by_key(|b| {
+                let w = b.window.to_ascii_lowercase();
+                if w == "5h" {
+                    0u8
+                } else if w.contains("week") || w == "7d" {
+                    2u8
+                } else {
+                    1u8
+                }
+            });
             groups.push(AgyQuotaGroup {
                 name,
                 description,

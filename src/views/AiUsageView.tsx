@@ -95,6 +95,13 @@ export const AiUsageView: React.FC = () => {
           : analytics.gpt_all
     : null;
 
+  const agyWindowOrder = (window: string) => {
+    const w = window.toLowerCase();
+    if (w === "5h") return 0;
+    if (w.includes("week") || w === "7d") return 2;
+    return 1;
+  };
+
   const barColor = (remaining: number) =>
     remaining <= 15
       ? "var(--mac-red-bar)"
@@ -177,7 +184,9 @@ export const AiUsageView: React.FC = () => {
                 .map((group) => (
                 <div key={group.name} className="space-y-2">
                   <div className="text-xs font-semibold text-[var(--mac-text)]">{group.name}</div>
-                  {group.buckets.map((b) => (
+                  {[...group.buckets]
+                    .sort((a, b) => agyWindowOrder(a.window) - agyWindowOrder(b.window))
+                    .map((b) => (
                     <div key={b.id} className="mac-subcard p-2.5">
                       <div className="flex items-center justify-between text-xs mb-1">
                         <span className="text-[var(--mac-text-secondary)]">
