@@ -70,7 +70,6 @@ fn open_settings_window_inner(app: &AppHandle, auto_check_updates: bool) {
         .minimizable(false)
         .maximizable(false)
         .visible(false)
-        .background_color(tauri::window::Color(30, 30, 30, 255))
         .center()
         .build()
         .is_ok()
