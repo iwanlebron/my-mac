@@ -763,6 +763,17 @@ fn parse_agy_transcript(path: &Path, conv_id: String, mtime_secs: u64, file_len:
     }
 }
 
+fn strip_reasoning_effort(model: &str) -> String {
+    for suffix in ["-xhigh", "-high", "-medium", "-low"] {
+        if let Some(base) = model.strip_suffix(suffix) {
+            if !base.is_empty() {
+                return base.to_string();
+            }
+        }
+    }
+    model.to_string()
+}
+
 fn collect_local_analytics(cache_mutex: &Mutex<HashMap<PathBuf, CachedTranscript>>) -> AiTokenAnalytics {
     let now = now_ms();
     let day_ms = 86_400_000u64;
@@ -851,7 +862,7 @@ fn collect_local_analytics(cache_mutex: &Mutex<HashMap<PathBuf, CachedTranscript
                 }
 
                 let m_entry = model_map
-                    .entry(("AGY".to_string(), model.clone()))
+                    .entry(("AGY".to_string(), strip_reasoning_effort(model)))
                     .or_insert((0, 0, 0, 0));
                 m_entry.0 += total;
                 m_entry.1 += input;
@@ -1173,6 +1184,21 @@ mod tests {
             compute_next_refresh_due_ms(&cache, 2_000_000, 1_500_000),
             1_500_000 + AI_QUOTA_REFRESH_INTERVAL_MS
         );
+    }
+
+    #[test]
+    fn strip_reasoning_effort_merges_effort_suffixes() {
+        assert_eq!(strip_reasoning_effort("gemini-4-neon-xhigh"), "gemini-4-neon");
+        assert_eq!(strip_reasoning_effort("gemini-4-neon-high"), "gemini-4-neon");
+        assert_eq!(strip_reasoning_effort("gemini-4-neon-medium"), "gemini-4-neon");
+        assert_eq!(strip_reasoning_effort("gemini-4-neon-low"), "gemini-4-neon");
+        assert_eq!(
+            strip_reasoning_effort("gemini-4-hydrogen-tiered-high"),
+            "gemini-4-hydrogen-tiered"
+        );
+        assert_eq!(strip_reasoning_effort("gpt-6-astra"), "gpt-6-astra");
+        assert_eq!(strip_reasoning_effort("mimo-v2-flash"), "mimo-v2-flash");
+        assert_eq!(strip_reasoning_effort("-high"), "-high");
     }
 
     #[test]
