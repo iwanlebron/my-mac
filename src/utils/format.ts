@@ -69,6 +69,45 @@ function formatCountdownMs(locale: Locale, diffMs: number): string {
   return locale === "en" ? `Resets in ${duration}` : `${duration}后重置`;
 }
 
+function formatResetTimestampMs(locale: Locale, targetMs: number, nowMs = Date.now()): string {
+  const target = new Date(targetMs);
+  const now = new Date(nowMs);
+  const sameDay =
+    target.getFullYear() === now.getFullYear() &&
+    target.getMonth() === now.getMonth() &&
+    target.getDate() === now.getDate();
+  const formatted = sameDay
+    ? target.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false })
+    : target.toLocaleString(locale, {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+  return locale === "en" ? `Resets at ${formatted}` : `重置时间 ${formatted}`;
+}
+
+export function formatResetTimeFromIso(
+  locale: Locale,
+  iso: string | null | undefined,
+  nowMs = Date.now()
+): string | undefined {
+  if (!iso) return undefined;
+  const target = Date.parse(iso);
+  if (Number.isNaN(target)) return undefined;
+  return formatResetTimestampMs(locale, target, nowMs);
+}
+
+export function formatResetTimeFromEpoch(
+  locale: Locale,
+  epochSec: number | null | undefined,
+  nowMs = Date.now()
+): string | undefined {
+  if (!epochSec) return undefined;
+  return formatResetTimestampMs(locale, epochSec * 1000, nowMs);
+}
+
 export function extractLocalhostPort(ports: string): number | null {
   const match = ports.match(/(?:0\.0\.0\.0|127\.0\.0\.1|\[::\]):(\d+)->/);
   return match ? Number(match[1]) : null;

@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { english } from "../src/en";
-import { formatCountdownFromEpoch, formatCountdownFromIso, formatTokens, formatUptime } from "../src/utils/format";
+import {
+  formatCountdownFromEpoch,
+  formatCountdownFromIso,
+  formatResetTimeFromEpoch,
+  formatResetTimeFromIso,
+  formatTokens,
+  formatUptime,
+} from "../src/utils/format";
 
 test("English labels are populated and contain no untranslated Chinese text", () => {
   for (const [source, label] of Object.entries(english)) {
@@ -25,4 +32,11 @@ test("durations and reset times follow the selected language", () => {
   expect(formatCountdownFromIso("zh-CN", new Date(reset).toISOString())).toBe("1小时 2分后重置");
   expect(formatCountdownFromIso("en", null)).toBe("Full quota available");
   expect(formatCountdownFromEpoch("en", 1)).toBe("Reset due");
+  const sameDayNow = new Date(2026, 4, 10, 10, 0, 0).getTime();
+  const sameDayReset = new Date(2026, 4, 10, 14, 30, 0).getTime();
+  const nextDayReset = new Date(2026, 4, 12, 9, 15, 0).getTime();
+  expect(formatResetTimeFromEpoch("zh-CN", sameDayReset / 1000, sameDayNow)).toBe("重置时间 14:30");
+  expect(formatResetTimeFromEpoch("en", sameDayReset / 1000, sameDayNow)).toBe("Resets at 14:30");
+  expect(formatResetTimeFromIso("zh-CN", new Date(nextDayReset).toISOString(), sameDayNow)).toContain("09:15");
+  expect(formatResetTimeFromIso("en", null)).toBeUndefined();
 });

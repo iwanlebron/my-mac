@@ -9,6 +9,7 @@ import {
   Bot,
   Box,
   ChevronRight,
+  Clock,
   Cpu,
   Gauge,
   HardDrive,
@@ -24,7 +25,14 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { BrewService, DockerEngineStatus, SystemSnapshot, TrayDevStatus } from "../types";
-import { formatBytes, formatSpeed } from "../utils/format";
+import {
+  formatBytes,
+  formatCountdownFromEpoch,
+  formatCountdownFromIso,
+  formatResetTimeFromEpoch,
+  formatResetTimeFromIso,
+  formatSpeed,
+} from "../utils/format";
 
 function clampPercent(v: number): number {
   if (!Number.isFinite(v)) return 0;
@@ -51,7 +59,7 @@ function quotaColor(pct: number | null): string {
 }
 
 export const PopoverView: React.FC = () => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [snap, setSnap] = useState<SystemSnapshot | null>(null);
@@ -232,26 +240,72 @@ export const PopoverView: React.FC = () => {
 
   const rootVol = snap?.disk.volumes.find((v) => v.mount_point === "/");
 
-  // Derived AI quota chips
+  // Derived AI quota rows (5h + weekly, with reset countdowns)
   const agy = devStatus.quotas?.agy;
   const gpt = devStatus.quotas?.gpt;
-  const aiItems: Array<{ label: string; w5: number | null; wk: number | null }> = [];
+  const aiItems: Array<{
+    label: string;
+    windows: Array<{
+      key: string;
+      label: string;
+      pct: number | null;
+      resetText: string | null;
+      resetTitle?: string;
+    }>;
+  }> = [];
   if (agy?.available) {
     const geminiGroup =
       agy.groups.find((g) => !/claude/i.test(g.name)) ?? agy.groups[0];
     if (geminiGroup) {
+      const w5Bucket = geminiGroup.buckets.find((b) => b.window === "5h");
+      const wkBucket = geminiGroup.buckets.find((b) => b.window === "weekly");
       aiItems.push({
         label: "Gemini",
-        w5: geminiGroup.buckets.find((b) => b.window === "5h")?.remaining_percent ?? null,
-        wk: geminiGroup.buckets.find((b) => b.window === "weekly")?.remaining_percent ?? null,
+        windows: [
+          {
+            key: "5h",
+            label: "5h",
+            pct: w5Bucket?.remaining_percent ?? null,
+            resetText: w5Bucket ? formatCountdownFromIso(locale, w5Bucket.reset_time) : null,
+            resetTitle: formatResetTimeFromIso(locale, w5Bucket?.reset_time),
+          },
+          {
+            key: "weekly",
+            label: t("周"),
+            pct: wkBucket?.remaining_percent ?? null,
+            resetText: wkBucket ? formatCountdownFromIso(locale, wkBucket.reset_time) : null,
+            resetTitle: formatResetTimeFromIso(locale, wkBucket?.reset_time),
+          },
+        ],
       });
     }
   }
   if (gpt?.available) {
+    const primaryLabel = gpt.primary
+      ? `${Math.round(gpt.primary.window_minutes / 60)}h`
+      : "5h";
     aiItems.push({
       label: gpt.plan_type ? `GPT ${gpt.plan_type}` : "Codex",
-      w5: gpt.primary?.remaining_percent ?? null,
-      wk: gpt.secondary?.remaining_percent ?? null,
+      windows: [
+        {
+          key: "primary",
+          label: primaryLabel,
+          pct: gpt.primary?.remaining_percent ?? null,
+          resetText: gpt.primary
+            ? formatCountdownFromEpoch(locale, gpt.primary.resets_at_epoch)
+            : null,
+          resetTitle: formatResetTimeFromEpoch(locale, gpt.primary?.resets_at_epoch),
+        },
+        {
+          key: "secondary",
+          label: t("周"),
+          pct: gpt.secondary?.remaining_percent ?? null,
+          resetText: gpt.secondary
+            ? formatCountdownFromEpoch(locale, gpt.secondary.resets_at_epoch)
+            : null,
+          resetTitle: formatResetTimeFromEpoch(locale, gpt.secondary?.resets_at_epoch),
+        },
+      ],
     });
   }
 
@@ -551,31 +605,46 @@ export const PopoverView: React.FC = () => {
                 {t("暂不可用")}
               </div>
             ) : (
-              <div className="mt-2 space-y-1.5 pl-7">
-                {aiItems.map((item) => (
-                  <div key={item.label} className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="text-[var(--mac-text-secondary)] truncate">{item.label}</span>
-                    <div className="flex items-center gap-2 tabular-nums shrink-0">
-                      <span className="inline-flex items-center gap-1">
-                        <span
-                          className="w-1.5 h-1.5 rounded-full"
-                          style={{ background: quotaColor(item.w5) }}
-                        />
-                        <span className="text-[var(--mac-text-tertiary)]">5h</span>
-                        <span className="font-medium">
-                          {item.w5 !== null ? `${Math.round(item.w5)}%` : "-"}
-                        </span>
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <span
-                          className="w-1.5 h-1.5 rounded-full"
-                          style={{ background: quotaColor(item.wk) }}
-                        />
-                        <span className="text-[var(--mac-text-tertiary)]">{t("周")}</span>
-                        <span className="font-medium">
-                          {item.wk !== null ? `${Math.round(item.wk)}%` : "-"}
-                        </span>
-                      </span>
+              <div className="mt-2 pl-7 divide-y divide-[var(--mac-divider)]">
+                {aiItems.map((item, idx) => (
+                  <div
+                    key={item.label}
+                    className={`flex items-start gap-2 ${idx > 0 ? "pt-1.5" : ""} ${
+                      idx < aiItems.length - 1 ? "pb-1.5" : ""
+                    }`}
+                  >
+                    <span className="w-[58px] shrink-0 text-[11px] font-medium text-[var(--mac-text-secondary)] truncate leading-[16px]">
+                      {item.label}
+                    </span>
+                    <div className="flex-1 min-w-0 space-y-1 tabular-nums">
+                      {item.windows.map((w) => (
+                        <div
+                          key={w.key}
+                          className="flex items-center justify-between gap-2 text-[11px] leading-[16px]"
+                        >
+                          <span className="inline-flex items-center gap-1 shrink-0">
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ background: quotaColor(w.pct) }}
+                            />
+                            <span className="w-[20px] text-[var(--mac-text-tertiary)]">
+                              {w.label}
+                            </span>
+                            <span className="w-[32px] text-right font-medium">
+                              {w.pct !== null ? `${Math.round(w.pct)}%` : "-"}
+                            </span>
+                          </span>
+                          {w.resetText && w.resetText !== "-" && (
+                            <span
+                              title={w.resetTitle}
+                              className="inline-flex items-center justify-end gap-1 min-w-0 text-[10px] text-[var(--mac-text-tertiary)] truncate"
+                            >
+                              <Clock className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                              <span className="truncate">{w.resetText}</span>
+                            </span>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   </div>
                 ))}
