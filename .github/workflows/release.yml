@@ -10,6 +10,14 @@ on:
         description: "仅构建并校验安装包，不发布 GitHub Release"
         type: boolean
         default: true
+      runner:
+        description: "GitHub macOS Runner 镜像"
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26
+          - macos-15
 
 permissions:
   contents: write
@@ -21,7 +29,7 @@ concurrency:
 jobs:
   build-and-release:
     name: Build Universal 2 DMG (macOS)
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 45
 
     steps:
@@ -131,17 +139,20 @@ jobs:
               KEY_PATH="${RUNNER_TEMP}/AuthKey_${APPLE_API_KEY}.p8"
               printf '%s\n' "${APPLE_API_KEY_CONTENT}" > "${KEY_PATH}"
               chmod 600 "${KEY_PATH}"
+              NOTARY_MODE="api-key"
               {
-                echo "NOTARY_MODE=api-key"
+                echo "NOTARY_MODE=${NOTARY_MODE}"
                 echo "APPLE_API_KEY_PATH=${KEY_PATH}"
               } >> "$GITHUB_ENV"
             elif [[ -n "${APPLE_ID}" && -n "${APPLE_PASSWORD}" && -n "${APPLE_TEAM_ID}" ]]; then
-              echo "NOTARY_MODE=apple-id" >> "$GITHUB_ENV"
+              NOTARY_MODE="apple-id"
+              echo "NOTARY_MODE=${NOTARY_MODE}" >> "$GITHUB_ENV"
             else
-              echo "NOTARY_MODE=none" >> "$GITHUB_ENV"
+              NOTARY_MODE="none"
+              echo "NOTARY_MODE=${NOTARY_MODE}" >> "$GITHUB_ENV"
             fi
 
-            echo "✓ 已导入 Developer ID 证书（notary=${NOTARY_MODE:-pending}）"
+            echo "✓ 已导入 Developer ID 证书（notary=${NOTARY_MODE}）"
           else
             {
               echo "SIGNING_MODE=ad-hoc"
