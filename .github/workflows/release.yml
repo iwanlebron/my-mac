@@ -166,17 +166,33 @@ jobs:
         env:
           CI: "true"
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SECRET_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          SECRET_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          SECRET_APPLE_ID: ${{ secrets.APPLE_ID }}
+          SECRET_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          SECRET_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
 
+          # Tauri 通过 env::var().is_ok() 判断是否启用自动公证，空字符串也会误触发，因此按模式显式导出或清理
+          unset APPLE_API_KEY APPLE_API_ISSUER APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          if [[ "${SIGNING_MODE}" == "developer-id" ]]; then
+            if [[ "${NOTARY_MODE}" == "api-key" ]]; then
+              export APPLE_API_KEY="${SECRET_APPLE_API_KEY}"
+              export APPLE_API_ISSUER="${SECRET_APPLE_API_ISSUER}"
+            elif [[ "${NOTARY_MODE}" == "apple-id" ]]; then
+              export APPLE_ID="${SECRET_APPLE_ID}"
+              export APPLE_PASSWORD="${SECRET_APPLE_PASSWORD}"
+              export APPLE_TEAM_ID="${SECRET_APPLE_TEAM_ID}"
+            fi
+          else
+            unset APPLE_API_KEY_PATH
+            export APPLE_SIGNING_IDENTITY="-"
+          fi
+
           # Tauri 在 headless macOS CI 中打包 DMG 时偶发 hdiutil 挂载竞争，允许自动重试一次
           for attempt in 1 2; do
-            echo "==> Universal 2 build attempt ${attempt}/2"
+            echo "==> Universal 2 build attempt ${attempt}/2 (signing=${SIGNING_MODE}, notary=${NOTARY_MODE})"
             if bun run tauri build --target universal-apple-darwin --bundles dmg --ci; then
               break
             fi
