@@ -3,10 +3,32 @@ import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowDown, ArrowUp, Gauge, History, Play, Square, Wifi } from "lucide-react";
-import { SpeedTestProgress, SpeedTestResult, SystemSnapshot } from "../types";
+import { Locale, SpeedTestProgress, SpeedTestResult, SystemSnapshot } from "../types";
 import { AreaSparkline } from "../components/AreaSparkline";
 import { SpeedGauge } from "../components/SpeedGauge";
 import { formatBytes, formatSpeed } from "../utils/format";
+
+function formatHistoryTime(timestampMs: number, locale: Locale): string {
+  const date = new Date(timestampMs);
+  const now = new Date();
+  const isToday =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (isToday) {
+    return date.toLocaleTimeString(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  }
+  return date.toLocaleString(locale, {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 interface NetworkViewProps {
   history: SystemSnapshot[];
@@ -107,7 +129,7 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
         />
       </div>
 
-      {/* Apple networkQuality */}
+      {/* Speed test */}
       <div className="grid grid-cols-12 gap-4">
         <div className="col-span-7 mac-card p-5">
           <div className="flex items-center gap-2 mb-4">
@@ -187,31 +209,75 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
               {t("暂无测速记录，点击左侧「开始测速」")}
             </div>
           ) : (
-            <div className="space-y-2 overflow-y-auto max-h-[340px] pr-1">
+            <div className="space-y-2.5 overflow-y-auto max-h-[360px] pr-1">
               {testHistory.map((item) => (
-                <div key={item.id} className="mac-subcard p-3 text-xs">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--mac-text-secondary)] mb-1.5">
-                    <span className="font-medium text-[var(--mac-text)]">Apple networkQuality</span>
-                    <span>{new Date(item.timestamp_ms).toLocaleTimeString(locale)}</span>
-                  </div>
-                  <div className="flex items-center justify-between tabular-nums">
-                    <span className="font-semibold" style={{ color: "var(--mac-green)" }}>
-                      ↓ {item.download_mbps.toFixed(1)} Mbps
-                    </span>
-                    <span className="font-semibold" style={{ color: "var(--mac-purple)" }}>
-                      ↑ {item.upload_mbps.toFixed(1)} Mbps
-                    </span>
-                    <span style={{ color: "var(--mac-accent)" }}>
-                      {item.ping_ms != null ? `${item.ping_ms.toFixed(0)} ms` : "-"}
-                    </span>
+                <div key={item.id} className="mac-subcard px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
+                      <span className="font-medium text-[var(--mac-text-secondary)]">
+                        {formatHistoryTime(item.timestamp_ms, locale)}
+                      </span>
+                      {item.interface_name && (
+                        <span className="text-[10px] text-[var(--mac-text-tertiary)]">
+                          · {item.interface_name}
+                        </span>
+                      )}
+                    </div>
                     {item.responsiveness_rpm != null && (
                       <span
-                        className="text-[10px] px-1.5 py-0.5 rounded font-medium"
+                        className="text-[10px] px-1.5 py-0.5 rounded-md font-medium tabular-nums"
                         style={{ background: "var(--mac-accent-soft)", color: "var(--mac-accent)" }}
+                        title={t("响应度")}
                       >
                         RPM {Math.round(item.responsiveness_rpm)}
                       </span>
                     )}
+                  </div>
+                  <div className="grid grid-cols-[1fr_1fr_auto] gap-2 pt-2 border-t border-[var(--mac-divider)] tabular-nums">
+                    <div>
+                      <div className="flex items-center gap-0.5 text-[10px] text-[var(--mac-text-tertiary)] mb-0.5">
+                        <ArrowDown className="w-2.5 h-2.5" style={{ color: "var(--mac-green)" }} />
+                        <span>{t("下行")}</span>
+                      </div>
+                      <div
+                        className="text-[13px] font-semibold leading-tight whitespace-nowrap"
+                        style={{ color: "var(--mac-green)" }}
+                      >
+                        {item.download_mbps.toFixed(1)}
+                        <span className="text-[10px] font-normal opacity-75 ml-0.5">Mbps</span>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-0.5 text-[10px] text-[var(--mac-text-tertiary)] mb-0.5">
+                        <ArrowUp className="w-2.5 h-2.5" style={{ color: "var(--mac-purple)" }} />
+                        <span>{t("上行")}</span>
+                      </div>
+                      <div
+                        className="text-[13px] font-semibold leading-tight whitespace-nowrap"
+                        style={{ color: "var(--mac-purple)" }}
+                      >
+                        {item.upload_mbps.toFixed(1)}
+                        <span className="text-[10px] font-normal opacity-75 ml-0.5">Mbps</span>
+                      </div>
+                    </div>
+                    <div className="text-right min-w-[56px]">
+                      <div className="text-[10px] text-[var(--mac-text-tertiary)] mb-0.5">
+                        {t("延迟")}
+                      </div>
+                      <div
+                        className="text-[13px] font-semibold leading-tight whitespace-nowrap"
+                        style={{ color: "var(--mac-accent)" }}
+                      >
+                        {item.ping_ms != null ? (
+                          <>
+                            {item.ping_ms.toFixed(0)}
+                            <span className="text-[10px] font-normal opacity-75 ml-0.5">ms</span>
+                          </>
+                        ) : (
+                          "-"
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
               ))}

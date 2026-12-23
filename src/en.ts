@@ -196,6 +196,7 @@ export const english = {
   "下载带宽": "Download",
   "上传带宽": "Upload",
   "空闲延迟": "Idle latency",
+  "延迟": "Latency",
   "响应度": "Responsiveness",
   "响应度 (RPM)": "RPM",
   "测速历史记录": "Test history",
