@@ -8,7 +8,11 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
+
+pub const AI_QUOTA_REFRESH_INTERVAL_MS: u64 = 5 * 60 * 1000;
+const AUTO_REFRESH_POLL_SLICE: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgyQuotaBucket {
@@ -152,7 +156,7 @@ impl QuotaCache {
     }
 
     fn fresh(self, now: u64, force_refresh: bool) -> Self {
-        let reusable = |ts| !force_refresh && now.saturating_sub(ts) < 5 * 60 * 1000;
+        let reusable = |ts| !force_refresh && now.saturating_sub(ts) < AI_QUOTA_REFRESH_INTERVAL_MS;
         Self {
             agy: self.agy.filter(|q| reusable(q.fetched_at_ms)),
             gpt: self.gpt.filter(|q| reusable(q.fetched_at_ms)),
@@ -197,6 +201,8 @@ pub struct AiUsageState {
     cached_quotas: Mutex<QuotaCache>,
     cache_path: Option<PathBuf>,
     refresh_lock: tokio::sync::Mutex<()>,
+    last_live_attempt_ms: Mutex<u64>,
+    schedule_notify: tokio::sync::Notify,
     transcript_cache: Mutex<HashMap<PathBuf, CachedTranscript>>,
 }
 
@@ -211,8 +217,60 @@ impl AiUsageState {
             cached_quotas: Mutex::new(cache),
             cache_path,
             refresh_lock: tokio::sync::Mutex::new(()),
+            last_live_attempt_ms: Mutex::new(0),
+            schedule_notify: tokio::sync::Notify::new(),
             transcript_cache: Mutex::new(HashMap::new()),
         })
+    }
+
+    fn next_refresh_due_ms(&self, now: u64) -> u64 {
+        let cache = self
+            .cached_quotas
+            .lock()
+            .map(|c| c.clone())
+            .unwrap_or_default();
+        let last_attempt = self.last_live_attempt_ms.lock().map(|t| *t).unwrap_or(0);
+        compute_next_refresh_due_ms(&cache, last_attempt, now)
+    }
+
+    fn is_auto_refresh_due(&self, now: u64) -> bool {
+        now >= self.next_refresh_due_ms(now)
+    }
+}
+
+fn compute_next_refresh_due_ms(cache: &QuotaCache, last_live_attempt_ms: u64, now: u64) -> u64 {
+    if last_live_attempt_ms > 0 {
+        return last_live_attempt_ms
+            .min(now)
+            .saturating_add(AI_QUOTA_REFRESH_INTERVAL_MS);
+    }
+    let oldest_cached = [
+        cache.agy.as_ref().map(|q| q.fetched_at_ms),
+        cache.gpt.as_ref().map(|q| q.fetched_at_ms),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    match oldest_cached {
+        Some(ts) => ts.min(now).saturating_add(AI_QUOTA_REFRESH_INTERVAL_MS),
+        None => now.saturating_add(AI_QUOTA_REFRESH_INTERVAL_MS),
+    }
+}
+
+struct RefreshingGuard {
+    app: AppHandle,
+}
+
+impl RefreshingGuard {
+    fn start(app: &AppHandle) -> Self {
+        let _ = app.emit("ai://quotas-refreshing", true);
+        Self { app: app.clone() }
+    }
+}
+
+impl Drop for RefreshingGuard {
+    fn drop(&mut self) {
+        let _ = self.app.emit("ai://quotas-refreshing", false);
     }
 }
 
@@ -545,14 +603,22 @@ pub fn get_cached_ai_quotas(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub async fn get_ai_quotas(
-    state: tauri::State<'_, Arc<AiUsageState>>,
+pub async fn fetch_ai_quotas(
+    app: &AppHandle,
+    state: &Arc<AiUsageState>,
     force_refresh: bool,
 ) -> Result<AiQuotasResponse, String> {
-    // The tray and the window share a refresh, but reading the cache never waits on a CLI.
+    // The tray, scheduler and window share one refresh; reading the cache never waits on a CLI.
     let _refresh = state.refresh_lock.lock().await;
-    let cached = get_cached_ai_quotas(state.clone())?.fresh(now_ms(), force_refresh);
+    let cached = state
+        .cached_quotas
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone()
+        .fresh(now_ms(), force_refresh);
+    let needs_live = cached.agy.is_none() || cached.gpt.is_none();
+    let _refreshing_guard = needs_live.then(|| RefreshingGuard::start(app));
+
     let (agy, gpt) = tokio::join!(
         async {
             match cached.agy {
@@ -568,16 +634,79 @@ pub async fn get_ai_quotas(
         }
     );
     let updated = agy.source == "live_cli" || gpt.source == "live_rpc";
-    let mut cache = state.cached_quotas.lock().map_err(|e| e.to_string())?;
-    let response = cache.resolve(agy, gpt);
-    if updated {
-        if let Some(path) = &state.cache_path {
-            if let Err(e) = cache.save(path) {
-                eprintln!("保存 AI 配额缓存失败: {e}");
+    let response = {
+        let mut cache = state.cached_quotas.lock().map_err(|e| e.to_string())?;
+        let response = cache.resolve(agy, gpt);
+        if updated {
+            if let Some(path) = &state.cache_path {
+                if let Err(e) = cache.save(path) {
+                    eprintln!("保存 AI 配额缓存失败: {e}");
+                }
             }
         }
+        response
+    };
+
+    if needs_live {
+        if let Ok(mut guard) = state.last_live_attempt_ms.lock() {
+            *guard = now_ms();
+        }
+        state.schedule_notify.notify_one();
+    }
+
+    crate::tray::sync_quotas(app, response.clone());
+    if needs_live {
+        let _ = app.emit("ai://quotas-updated", &response);
     }
     Ok(response)
+}
+
+pub async fn sync_ai_quotas(app: &AppHandle, force_refresh: bool) {
+    if let Some(state) = app.try_state::<Arc<AiUsageState>>() {
+        let _ = fetch_ai_quotas(app, &state, force_refresh).await;
+    }
+}
+
+pub fn nudge_auto_refresh_if_due(app: &AppHandle) {
+    if let Some(state) = app.try_state::<Arc<AiUsageState>>() {
+        if state.is_auto_refresh_due(now_ms()) {
+            state.schedule_notify.notify_one();
+        }
+    }
+}
+
+pub fn spawn_auto_refresh_loop(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        // Initial sync on startup respects fresh (<5m) disk cache.
+        sync_ai_quotas(&app, false).await;
+        loop {
+            let Some(state) = app.try_state::<Arc<AiUsageState>>() else {
+                break;
+            };
+            let now = now_ms();
+            let due_ms = state.next_refresh_due_ms(now);
+            if now >= due_ms {
+                let _ = fetch_ai_quotas(&app, &state, true).await;
+                continue;
+            }
+            let remaining = Duration::from_millis(due_ms.saturating_sub(now));
+            // Sleep in short slices so wall-clock jumps after macOS sleep/wake are noticed promptly.
+            let slice = remaining.min(AUTO_REFRESH_POLL_SLICE);
+            tokio::select! {
+                _ = tokio::time::sleep(slice) => {}
+                _ = state.schedule_notify.notified() => {}
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub async fn get_ai_quotas(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<AiUsageState>>,
+    force_refresh: bool,
+) -> Result<AiQuotasResponse, String> {
+    fetch_ai_quotas(&app, state.inner(), force_refresh).await
 }
 
 fn parse_agy_transcript(path: &Path, conv_id: String, mtime_secs: u64, file_len: u64) -> CachedTranscript {
@@ -1014,6 +1143,36 @@ mod tests {
         assert_eq!(result.agy.fetched_at_ms, 2);
         assert_eq!(result.gpt.fetched_at_ms, 3);
         assert!(result.agy.available && result.gpt.available);
+    }
+
+    #[test]
+    fn auto_refresh_schedule_tracks_five_minute_interval() {
+        let mut cache = QuotaCache::default();
+        // Empty cache schedules 5 minutes from now
+        assert_eq!(
+            compute_next_refresh_due_ms(&cache, 0, 1_000_000),
+            1_000_000 + AI_QUOTA_REFRESH_INTERVAL_MS
+        );
+
+        // Fresh disk cache schedules 5 minutes from oldest cached provider
+        cache.resolve(agy_result(1_000_000, true), gpt_result(900_000, true));
+        assert_eq!(
+            compute_next_refresh_due_ms(&cache, 0, 1_100_000),
+            900_000 + AI_QUOTA_REFRESH_INTERVAL_MS
+        );
+
+        // Once a live attempt happens (even if one provider fails), schedule 5 min from that attempt
+        cache.resolve(agy_result(1_200_000, false), gpt_result(1_200_000, true));
+        assert_eq!(
+            compute_next_refresh_due_ms(&cache, 1_200_000, 1_205_000),
+            1_200_000 + AI_QUOTA_REFRESH_INTERVAL_MS
+        );
+
+        // Clock moving backwards never produces an oversized wait
+        assert_eq!(
+            compute_next_refresh_due_ms(&cache, 2_000_000, 1_500_000),
+            1_500_000 + AI_QUOTA_REFRESH_INTERVAL_MS
+        );
     }
 
     #[test]

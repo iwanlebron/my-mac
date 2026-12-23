@@ -103,7 +103,7 @@ const MainLayout: React.FC = () => {
         },
         {
           id: "network",
-          label: t("网络与测速"),
+          label: t("网络监控"),
           icon: <Gauge className="w-4 h-4" />,
           iconColor: "text-[var(--mac-accent)]",
         },
@@ -131,7 +131,7 @@ const MainLayout: React.FC = () => {
       items: [
         {
           id: "ai",
-          label: t("AI 配额与用量"),
+          label: t("AI 用量"),
           icon: <Bot className="w-4 h-4" />,
           iconColor: "text-[var(--mac-purple-bar)]",
         },

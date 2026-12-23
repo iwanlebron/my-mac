@@ -1,8 +1,9 @@
 import { useI18n } from "../i18n";
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRead } from "../utils/read";
 import { useRead } from "../utils/useRead";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Bot, Clock, Link2, RefreshCw, Sparkles, Zap } from "lucide-react";
 import { AiQuotasResponse, AiTokenAnalytics } from "../types";
 import {
@@ -11,19 +12,59 @@ import {
   formatTokens,
 } from "../utils/format";
 
+const AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+
+function mergeProvider<T extends { available: boolean; source: string; fetched_at_ms: number; error: string | null }>(
+  prev: T | null | undefined,
+  next: T | null | undefined,
+): T | null {
+  if (!next) return prev ?? null;
+  if (
+    prev?.available &&
+    next.available &&
+    next.source === "cache" &&
+    !next.error &&
+    (prev.fetched_at_ms > next.fetched_at_ms ||
+      (prev.fetched_at_ms === next.fetched_at_ms && prev.source !== "cache"))
+  ) {
+    return prev;
+  }
+  return next;
+}
+
+function mergeQuotas(
+  prev: AiQuotasResponse | null,
+  next: AiQuotasResponse | null,
+): AiQuotasResponse | null {
+  if (!next) return prev;
+  return {
+    agy: mergeProvider(prev?.agy, next.agy),
+    gpt: mergeProvider(prev?.gpt, next.gpt),
+  };
+}
+
 function QuotaStatus({ quota, loading, label }: {
   quota: AiQuotasResponse[keyof AiQuotasResponse];
   loading: boolean;
   label: string;
 }) {
   const { t, locale } = useI18n();
-  if (!quota?.available || (!loading && quota.source !== "cache")) return label;
+  if (!quota?.available) return label;
   const time = new Date(quota.fetched_at_ms).toLocaleString(locale, {
     month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
   });
+  const isCached = quota.source === "cache";
+  if (!loading && !isCached) {
+    return (
+      <span>
+        {t("更新于")} {time}
+      </span>
+    );
+  }
   return (
     <span style={{ color: "var(--mac-orange)" }} title={quota.error ?? undefined}>
-      {loading ? t("刷新中 ·") + " " : quota.error ? t("刷新失败 ·") + " " : ""}{t("缓存于")} {time}
+      {loading ? t("刷新中 ·") + " " : quota.error ? t("刷新失败 ·") + " " : ""}
+      {isCached ? t("缓存于") : t("更新于")} {time}
     </span>
   );
 }
@@ -36,34 +77,104 @@ export const AiUsageView: React.FC = () => {
   const [loadingQuotas, setLoadingQuotas] = useState(true);
   const [period, setPeriod] = useState<"today" | "7d" | "30d" | "all">("7d");
   const [toast, setToast] = useState<string | null>(null);
+  const [, setClockTick] = useState(0);
 
-  const loadQuotas = async (force = false) => {
+  const mountedRef = useRef(true);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const lastAnalyticsAtRef = useRef(Date.now());
+  const analyticsStaleRef = useRef(false);
+
+  const loadQuotas = useCallback(async (force = false) => {
     setLoadingQuotas(true);
     try {
       const q = await invoke<AiQuotasResponse>("get_ai_quotas", { forceRefresh: force });
-      setQuotas(q);
+      if (mountedRef.current) {
+        setQuotas((prev) => mergeQuotas(prev, q));
+      }
     } catch (e) {
-      setToast(`${t("拉取 AI 配额失败:")} ${e}`);
+      if (mountedRef.current) {
+        setToast(`${tRef.current("拉取 AI 配额失败:")} ${e}`);
+      }
     } finally {
-      setLoadingQuotas(false);
+      if (mountedRef.current) {
+        setLoadingQuotas(false);
+      }
     }
-  };
+  }, []);
 
   const { data: analytics, loading: loadingAnalytics, refresh: loadAnalytics } = useRead(
     analyticsRead, (e) => setToast(`${t("读取本地 Token 统计失败:")} ${e}`),
   );
 
+  const loadAnalyticsRef = useRef(loadAnalytics);
+  loadAnalyticsRef.current = loadAnalytics;
+
+  const refreshAnalyticsIfDue = useCallback((minGapMs: number) => {
+    const now = Date.now();
+    if (now - lastAnalyticsAtRef.current < minGapMs) return;
+    lastAnalyticsAtRef.current = now;
+    analyticsStaleRef.current = false;
+    loadAnalyticsRef.current();
+  }, []);
+
   useEffect(() => {
+    mountedRef.current = true;
     let active = true;
+
     invoke<AiQuotasResponse>("get_cached_ai_quotas")
       .catch(() => null)
       .then((cached) => {
         if (!active) return;
-        setQuotas(cached);
+        setQuotas((prev) => mergeQuotas(prev, cached));
         loadQuotas();
       });
-    return () => { active = false; };
-  }, []);
+
+    const unlistenUpdated = listen<AiQuotasResponse>("ai://quotas-updated", ({ payload }) => {
+      if (!active) return;
+      setQuotas((prev) => mergeQuotas(prev, payload));
+      if (document.hidden) {
+        analyticsStaleRef.current = true;
+      } else {
+        refreshAnalyticsIfDue(15_000);
+      }
+    });
+
+    const unlistenRefreshing = listen<boolean>("ai://quotas-refreshing", ({ payload }) => {
+      if (!active) return;
+      setLoadingQuotas(payload);
+    });
+
+    // Keep reset countdowns fresh every minute while the view is open
+    const clockId = setInterval(() => {
+      if (active && !document.hidden) {
+        setClockTick((v) => v + 1);
+      }
+    }, 60_000);
+
+    const handleResume = () => {
+      if (!active || document.hidden) return;
+      setClockTick((v) => v + 1);
+      if (analyticsStaleRef.current) {
+        refreshAnalyticsIfDue(15_000);
+      } else {
+        refreshAnalyticsIfDue(AUTO_REFRESH_INTERVAL_MS);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+
+    return () => {
+      active = false;
+      mountedRef.current = false;
+      clearInterval(clockId);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+      unlistenUpdated.then((off) => off()).catch(() => {});
+      unlistenRefreshing.then((off) => off()).catch(() => {});
+    };
+  }, [loadQuotas, refreshAnalyticsIfDue]);
 
   const handleLinkCodex = async () => {
     try {
@@ -114,22 +225,29 @@ export const AiUsageView: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-[14px] font-semibold text-[var(--mac-text)]">{t("AI 配额与用量")}</h2>
+          <h2 className="text-[14px] font-semibold text-[var(--mac-text)]">{t("AI 用量")}</h2>
           <p className="text-xs text-[var(--mac-text-secondary)]">
             {t("官方剩余额度 (AGY + GPT/Codex) 与本地全量会话 Token 统计")}
           </p>
         </div>
-        <button
-          onClick={() => {
-            loadAnalytics();
-            loadQuotas(true);
-          }}
-          disabled={loadingQuotas}
-          className="mac-btn-secondary"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loadingQuotas ? "animate-spin" : ""}`} />
-          {loadingQuotas ? t("正在同步实时配额...") : t("立即刷新配额")}
-        </button>
+        <div className="flex items-center gap-2.5">
+          <span className="text-[11px] text-[var(--mac-text-tertiary)]">
+            {t("每 5 分钟自动更新")}
+          </span>
+          <button
+            onClick={() => {
+              lastAnalyticsAtRef.current = Date.now();
+              analyticsStaleRef.current = false;
+              loadAnalytics();
+              loadQuotas(true);
+            }}
+            disabled={loadingQuotas}
+            className="mac-btn-secondary"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingQuotas ? "animate-spin" : ""}`} />
+            {loadingQuotas ? t("正在同步实时配额...") : t("立即刷新配额")}
+          </button>
+        </div>
       </div>
 
       {toast && (

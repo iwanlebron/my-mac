@@ -1,4 +1,4 @@
-use crate::ai_usage::{AiQuotasResponse, AiUsageState};
+use crate::ai_usage::AiQuotasResponse;
 use crate::brew::BrewService;
 use crate::docker::DockerEngine;
 use crate::i18n::tr;
@@ -344,12 +344,17 @@ fn emit_dev_status(app: &AppHandle) {
     }
 }
 
-pub async fn refresh_tray_dev_status(app: &AppHandle) {
-    tokio::join!(
-        refresh_services(app),
-        refresh_docker(app),
-        refresh_quotas(app, false),
-    );
+pub async fn refresh_tray_services_and_docker(app: &AppHandle) {
+    tokio::join!(refresh_services(app), refresh_docker(app));
+}
+
+pub fn sync_quotas(app: &AppHandle, quotas: AiQuotasResponse) {
+    if let Some(state) = app.try_state::<Arc<TrayMenuState>>() {
+        if let Ok(mut guard) = state.quotas.lock() {
+            *guard = Some(quotas);
+        }
+    }
+    emit_dev_status(app);
 }
 
 async fn refresh_services(app: &AppHandle) {
@@ -373,16 +378,7 @@ async fn refresh_docker(app: &AppHandle) {
 }
 
 async fn refresh_quotas(app: &AppHandle, force_ai: bool) {
-    if let Some(ai_state) = app.try_state::<Arc<AiUsageState>>() {
-        if let Ok(q) = crate::ai_usage::get_ai_quotas(ai_state, force_ai).await {
-            if let Some(state) = app.try_state::<Arc<TrayMenuState>>() {
-                if let Ok(mut guard) = state.quotas.lock() {
-                    *guard = Some(q);
-                }
-            }
-            emit_dev_status(app);
-        }
-    }
+    crate::ai_usage::sync_ai_quotas(app, force_ai).await;
 }
 
 pub fn update_language(app: &AppHandle) {

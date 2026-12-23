@@ -329,14 +329,17 @@ pub fn run() {
                     }
                 })?;
 
-            // Periodically sync AI quotas, Brew services & Docker status into native tray dropdown
+            // Periodically sync Brew services & Docker status into native tray popover
             let dev_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    tray::refresh_tray_dev_status(&dev_handle).await;
+                    tray::refresh_tray_services_and_docker(&dev_handle).await;
                     tokio::time::sleep(Duration::from_secs(90)).await;
                 }
             });
+
+            // Automatically refresh AI quotas every 5 minutes while the app is running
+            ai_usage::spawn_auto_refresh_loop(app.handle().clone());
 
             Ok(())
         })
@@ -348,6 +351,9 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             WindowEvent::Focused(false) if window.label() == tray::POPOVER_LABEL => {
                 tray::hide_popover_window(window.app_handle());
+            }
+            WindowEvent::Focused(true) if window.label() == "main" => {
+                ai_usage::nudge_auto_refresh_if_due(window.app_handle());
             }
             WindowEvent::CloseRequested { api, .. } => {
                 if window.label() == tray::POPOVER_LABEL {
@@ -377,6 +383,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Reopen { .. } = event {
+            ai_usage::nudge_auto_refresh_if_due(app_handle);
             if let Some(win) = app_handle.get_webview_window("main") {
                 let _ = win.show();
                 let _ = win.unminimize();

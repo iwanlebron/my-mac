@@ -47,13 +47,13 @@ Homebrew、Docker 和 AI 命令行工具按需安装。只看硬件指标和进�
 | --- | --- |
 | 硬件概览 | 查看 CPU 各核心负载、GPU 占用、内存压力、磁盘空间与实时 I/O，以及机型支持的温度、风扇、电池健康和功耗读数；内置顺序读写磁盘测速与历史记录。 |
 | 进程监控 | 支持「按应用聚合」与「按进程」双视图，按 CPU、内存、磁盘 I/O 或网络流量排序查看活跃进程，展开应用可查看各子进程详情；支持筛选用户进程、按应用/名称/PID/命令行搜索，并对非受保护进程或应用组执行优雅退出（`SIGTERM`）或强制退出（`SIGKILL`）。 |
-| 网络与测速 | 查看当前网卡的上下行流量，调用 macOS 自带的 `networkQuality` 测量带宽、空闲延迟和响应能力（RPM）。 |
+| 网络监控 | 查看当前网卡的上下行流量，调用 macOS 自带的 `networkQuality` 测量带宽、空闲延迟和响应能力（RPM）。 |
 | Homebrew | 搜索和安装 Formula 或 Cask，查看和升级待更新软件，锁定版本、清理缓存、启停后台服务、导出 Brewfile，并实时跟踪命令输出。 |
 | Docker | 启停容器引擎（OrbStack / Docker Desktop）、容器和 Compose 项目，查看实时日志，进入容器终端，管理镜像标签与数据卷，分析并清理 Docker 磁盘占用。需要可用的 Docker CLI 和运行中的引擎。 |
-| AI 配额与用量 | 通过已登录的 `codex` 和 `agy` 查询实时配额并支持本地缓存回退，按今日、近 7 天、近 30 天或全部历史查看本机 Token 用量与各模型消耗排行。 |
+| AI 用量 | 通过已登录的 `codex` 和 `agy` 查询实时配额并支持本地缓存回退，按今日、近 7 天、近 30 天或全部历史查看本机 Token 用量与各模型消耗排行。 |
 
 <p align="center">
-  <a href="docs/screenshots/zh-CN/network.png"><img src="docs/screenshots/zh-CN/network.png" width="49%" alt="网络与测速页面中的实时上下行流量曲线和测速入口"></a>
+  <a href="docs/screenshots/zh-CN/network.png"><img src="docs/screenshots/zh-CN/network.png" width="49%" alt="网络监控页面中的实时上下行流量曲线和测速入口"></a>
   <a href="docs/screenshots/zh-CN/homebrew.png"><img src="docs/screenshots/zh-CN/homebrew.png" width="49%" alt="Homebrew 已安装软件列表、版本信息、筛选和升级操作"></a>
 </p>
 
@@ -61,7 +61,7 @@ Homebrew、Docker 和 AI 命令行工具按需安装。只看硬件指标和进�
 
 - **网络测速**　点击「开始测速」才会产生带宽测试流量。应用在本地保存最近 5 次测速结果。
 - **磁盘测速**　点击「开始磁盘测速」会在系统临时目录写入并读取临时测试文件（上限 1 GB），测试完成后自动删除，并在本地保存最近 5 次结果。
-- **AI 配额与用量**　菜单栏会定期刷新配额并将最近一次成功快照缓存到本地，重启后可立即展示。历史用量来自本机的 Antigravity 会话日志和以只读方式打开的 `~/.codex/state_5.sqlite`。Codex 按会话最后更新时间归入统计窗口，跨天会话的累计用量可能集中在最后一天。分享截图前请留意会话标题、项目路径和 IP 地址。
+- **AI 用量**　菜单栏会定期刷新配额并将最近一次成功快照缓存到本地，重启后可立即展示。历史用量来自本机的 Antigravity 会话日志和以只读方式打开的 `~/.codex/state_5.sqlite`。Codex 按会话最后更新时间归入统计窗口，跨天会话的累计用量可能集中在最后一天。分享截图前请留意会话标题、项目路径和 IP 地址。
 - **进程与 Docker 清理**　系统关键进程及应用自身受保护，无法在界面中终止。Docker 深度清理会删除停用容器、未使用镜像和构建缓存，但保留数据卷；手动删除 Docker 数据卷前请确认其中没有需要保留的数据。
 - **应用内更新**　手动从 GitHub Releases 检查版本，下载 DMG 后在提供校验文件时核对 SHA-256；若当前 `.app` 安装路径可写会自动替换并重启，否则打开 DMG 供手动安装。
 - **Brewfile 导出**　当前界面使用固定的本机路径。在其他 Mac 上可先进入目标目录，运行 `brew bundle dump --file=./Brewfile` 导出。
