@@ -110,12 +110,9 @@ export const NetworkView: React.FC<NetworkViewProps> = ({ history }) => {
       {/* Apple networkQuality */}
       <div className="grid grid-cols-12 gap-4">
         <div className="col-span-7 mac-card p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <Gauge className="w-4 h-4" style={{ color: "var(--mac-accent)" }} />
-              <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("网络测速")}</h3>
-            </div>
-            <span className="text-xs text-[var(--mac-text-secondary)]">Apple networkQuality</span>
+          <div className="flex items-center gap-2 mb-4">
+            <Gauge className="w-4 h-4" style={{ color: "var(--mac-accent)" }} />
+            <h3 className="text-[13px] font-semibold text-[var(--mac-text)]">{t("网络测速")}</h3>
           </div>
 
           <div className="flex flex-col items-center py-2">

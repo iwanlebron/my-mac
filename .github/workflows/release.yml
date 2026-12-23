@@ -1,0 +1,341 @@
+name: Release macOS Universal
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "仅构建并校验安装包，不发布 GitHub Release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build Universal 2 DMG (macOS)
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Verify version consistency
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PKG_VER="$(bun -e 'console.log((await Bun.file("package.json").json()).version)')"
+          TAURI_VER="$(bun -e 'console.log((await Bun.file("src-tauri/tauri.conf.json").json()).version)')"
+          CARGO_VER="$(sed -nE 's/^version = "([^"]+)"/\1/p' src-tauri/Cargo.toml | head -n 1)"
+
+          echo "package.json:            ${PKG_VER}"
+          echo "src-tauri/tauri.conf.json: ${TAURI_VER}"
+          echo "src-tauri/Cargo.toml:    ${CARGO_VER}"
+
+          if [[ "$PKG_VER" != "$TAURI_VER" || "$PKG_VER" != "$CARGO_VER" ]]; then
+            echo "::error::版本号不一致，请保持 package.json、src-tauri/tauri.conf.json 和 src-tauri/Cargo.toml 一致。"
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            TAG_VER="${TAG_NAME#v}"
+            if [[ "$TAG_VER" != "$PKG_VER" ]]; then
+              echo "::error::Git Tag (${TAG_NAME}) 与项目版本号 (${PKG_VER}) 不一致。"
+              exit 1
+            fi
+            SHOULD_PUBLISH="true"
+          else
+            TAG_NAME="v${PKG_VER}"
+            if [[ "${{ inputs.dry_run }}" == "false" ]]; then
+              SHOULD_PUBLISH="true"
+            else
+              SHOULD_PUBLISH="false"
+            fi
+          fi
+
+          {
+            echo "APP_VERSION=${PKG_VER}"
+            echo "TAG_NAME=${TAG_NAME}"
+            echo "SHOULD_PUBLISH=${SHOULD_PUBLISH}"
+          } >> "$GITHUB_ENV"
+
+          echo "✓ 版本校验通过: ${TAG_NAME} (publish=${SHOULD_PUBLISH})"
+
+      - name: Setup Rust toolchain (Universal 2)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install frontend dependencies & run tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          bun test
+
+      - name: Configure macOS signing credentials (optional)
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+
+          if [[ -n "${APPLE_CERTIFICATE}" && -n "${APPLE_CERTIFICATE_PASSWORD}" && -n "${APPLE_SIGNING_IDENTITY}" ]]; then
+            KEYCHAIN_PATH="${RUNNER_TEMP}/app-signing.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            CERT_PATH="${RUNNER_TEMP}/certificate.p12"
+
+            echo "${APPLE_CERTIFICATE}" | base64 --decode > "${CERT_PATH}"
+            security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security import "${CERT_PATH}" -P "${APPLE_CERTIFICATE_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+            security set-key-partition-list -S apple-tool:,apple: -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security list-keychain -d user -s "${KEYCHAIN_PATH}" login.keychain-db
+            rm -f "${CERT_PATH}"
+
+            {
+              echo "SIGNING_MODE=developer-id"
+              echo "KEYCHAIN_PATH=${KEYCHAIN_PATH}"
+            } >> "$GITHUB_ENV"
+
+            if [[ -n "${APPLE_API_KEY}" && -n "${APPLE_API_ISSUER}" && -n "${APPLE_API_KEY_CONTENT}" ]]; then
+              KEY_PATH="${RUNNER_TEMP}/AuthKey_${APPLE_API_KEY}.p8"
+              printf '%s\n' "${APPLE_API_KEY_CONTENT}" > "${KEY_PATH}"
+              chmod 600 "${KEY_PATH}"
+              {
+                echo "NOTARY_MODE=api-key"
+                echo "APPLE_API_KEY_PATH=${KEY_PATH}"
+              } >> "$GITHUB_ENV"
+            elif [[ -n "${APPLE_ID}" && -n "${APPLE_PASSWORD}" && -n "${APPLE_TEAM_ID}" ]]; then
+              echo "NOTARY_MODE=apple-id" >> "$GITHUB_ENV"
+            else
+              echo "NOTARY_MODE=none" >> "$GITHUB_ENV"
+            fi
+
+            echo "✓ 已导入 Developer ID 证书（notary=${NOTARY_MODE:-pending}）"
+          else
+            {
+              echo "SIGNING_MODE=ad-hoc"
+              echo "NOTARY_MODE=none"
+            } >> "$GITHUB_ENV"
+            echo "ℹ 未配置 Apple 正式签名 Secrets，将使用 ad-hoc 临时签名构建"
+          fi
+
+      - name: Build macOS Universal 2 DMG
+        shell: bash
+        env:
+          CI: "true"
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+
+          # Tauri 在 headless macOS CI 中打包 DMG 时偶发 hdiutil 挂载竞争，允许自动重试一次
+          for attempt in 1 2; do
+            echo "==> Universal 2 build attempt ${attempt}/2"
+            if bun run tauri build --target universal-apple-darwin --bundles dmg --ci; then
+              break
+            fi
+            if [[ "${attempt}" -eq 2 ]]; then
+              echo "::error::Universal 2 构建失败"
+              exit 1
+            fi
+            echo "构建/打包 DMG 失败，清理可能残留的挂载卷后重试..."
+            for vol in /Volumes/MyMacPulse*; do
+              [[ -e "$vol" ]] && hdiutil detach -force "$vol" || true
+            done
+            sleep 5
+          done
+
+      - name: Notarize DMG (when Developer ID configured)
+        if: env.SIGNING_MODE == 'developer-id'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          DMG_PATH="src-tauri/target/universal-apple-darwin/release/bundle/dmg/MyMacPulse_${APP_VERSION}_universal.dmg"
+          codesign --force --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${DMG_PATH}"
+
+          if [[ "${NOTARY_MODE}" == "api-key" ]]; then
+            xcrun notarytool submit "${DMG_PATH}" \
+              --key "${APPLE_API_KEY_PATH}" \
+              --key-id "${APPLE_API_KEY}" \
+              --issuer "${APPLE_API_ISSUER}" \
+              --wait
+            xcrun stapler staple "${DMG_PATH}"
+            xcrun stapler validate "${DMG_PATH}"
+          elif [[ "${NOTARY_MODE}" == "apple-id" ]]; then
+            xcrun notarytool submit "${DMG_PATH}" \
+              --apple-id "${APPLE_ID}" \
+              --password "${APPLE_PASSWORD}" \
+              --team-id "${APPLE_TEAM_ID}" \
+              --wait
+            xcrun stapler staple "${DMG_PATH}"
+            xcrun stapler validate "${DMG_PATH}"
+          fi
+
+      - name: Verify DMG bundle & generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          DMG_DIR="src-tauri/target/universal-apple-darwin/release/bundle/dmg"
+          DMG_NAME="MyMacPulse_${APP_VERSION}_universal.dmg"
+          DMG_PATH="${DMG_DIR}/${DMG_NAME}"
+
+          [[ -f "${DMG_PATH}" ]] || { echo "::error::未找到安装包 ${DMG_PATH}"; exit 1; }
+
+          MOUNT_DIR="${RUNNER_TEMP}/verify-dmg-mount"
+          mkdir -p "${MOUNT_DIR}"
+          cleanup() {
+            hdiutil detach -force -quiet "${MOUNT_DIR}" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          hdiutil attach -nobrowse -readonly -mountpoint "${MOUNT_DIR}" "${DMG_PATH}" >/dev/null
+          APP_PATH="${MOUNT_DIR}/MyMacPulse.app"
+          BIN_PATH="${APP_PATH}/Contents/MacOS/MyMacPulse"
+          PLIST_PATH="${APP_PATH}/Contents/Info.plist"
+
+          [[ -d "${APP_PATH}" && -f "${BIN_PATH}" && -f "${PLIST_PATH}" ]] || {
+            echo "::error::DMG 内 MyMacPulse.app 结构不完整"
+            exit 1
+          }
+
+          ARCHS="$(lipo -archs "${BIN_PATH}")"
+          echo "Binary architectures: ${ARCHS}"
+          grep -qw "arm64" <<<"${ARCHS}" || { echo "::error::缺少 arm64 架构"; exit 1; }
+          grep -qw "x86_64" <<<"${ARCHS}" || { echo "::error::缺少 x86_64 架构"; exit 1; }
+
+          BUNDLE_ID="$(plutil -extract CFBundleIdentifier raw "${PLIST_PATH}")"
+          BUNDLE_VER="$(plutil -extract CFBundleShortVersionString raw "${PLIST_PATH}")"
+          echo "Bundle ID: ${BUNDLE_ID}, Version: ${BUNDLE_VER}"
+          [[ "${BUNDLE_ID}" == "com.iwanlebron.mymacpulse" ]] || { echo "::error::Bundle ID 不匹配: ${BUNDLE_ID}"; exit 1; }
+          [[ "${BUNDLE_VER}" == "${APP_VERSION}" ]] || { echo "::error::Info.plist 版本不匹配: ${BUNDLE_VER}"; exit 1; }
+
+          codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+          echo "✓ .app 签名与 Universal 2 双架构校验通过"
+
+          (
+            cd "${DMG_DIR}"
+            shasum -a 256 "${DMG_NAME}" > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+            shasum -a 256 -c SHA256SUMS.txt
+          )
+
+          {
+            echo "DMG_NAME=${DMG_NAME}"
+            echo "DMG_PATH=${DMG_PATH}"
+            echo "SUMS_PATH=${DMG_DIR}/SHA256SUMS.txt"
+          } >> "$GITHUB_ENV"
+
+      - name: Upload build artifact (dry-run or backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyMacPulse-${{ env.APP_VERSION }}-universal
+          path: |
+            ${{ env.DMG_PATH }}
+            ${{ env.SUMS_PATH }}
+          retention-days: 7
+
+      - name: Publish GitHub Release
+        if: env.SHOULD_PUBLISH == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          PREV_TAG="$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || true)"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+
+          {
+            echo "## MyMacPulse ${TAG_NAME}"
+            echo ""
+            if [[ -n "${PREV_TAG}" ]]; then
+              COMMITS="$(git log --no-merges --pretty=format:'- %s' "${PREV_TAG}..${TAG_NAME}")"
+            else
+              COMMITS="$(git log --no-merges -n 10 --pretty=format:'- %s' "${TAG_NAME}")"
+            fi
+            if [[ -n "${COMMITS}" ]]; then
+              echo "${COMMITS}"
+            else
+              echo "- 发布 MyMacPulse ${TAG_NAME}。"
+            fi
+            echo ""
+            echo "## 下载与安装"
+            echo ""
+            echo "下载 Universal 2 通用安装包：https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/${DMG_NAME}"
+            echo ""
+            echo "已安装 \`v1.0.5\` 及以上版本的用户可直接通过「设置 → 检查更新」或菜单栏「检查更新…」应用内升级；也可打开 DMG 将 MyMacPulse 拖入「应用程序」。安装包包含 arm64 和 x86_64 两种架构。Intel Mac 尚未进行真机测试，部分硬件指标仅适用于 Apple Silicon。"
+            echo ""
+            if [[ "${SIGNING_MODE}" == "developer-id" && "${NOTARY_MODE}" != "none" ]]; then
+              echo "应用已通过 Apple Developer ID 签名及公证。将安装包和 \`SHA256SUMS.txt\` 下载到同一目录后，可运行 \`shasum -a 256 -c SHA256SUMS.txt\` 核对文件。"
+            else
+              echo "应用采用本地临时签名（ad hoc），未经 Apple Developer ID 签名及公证，macOS 可能会阻止首次打开。将安装包和 \`SHA256SUMS.txt\` 下载到同一目录后，可运行 \`shasum -a 256 -c SHA256SUMS.txt\` 核对文件。"
+            fi
+            if [[ -n "${PREV_TAG}" ]]; then
+              echo ""
+              echo "查看本次代码变更：https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG_NAME}"
+            fi
+          } > "${NOTES_FILE}"
+
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            echo "检测到已有 Release ${TAG_NAME}，更新资产与说明..."
+            gh release upload "${TAG_NAME}" "${DMG_PATH}" "${SUMS_PATH}" --clobber
+            gh release edit "${TAG_NAME}" --title "${TAG_NAME}" --notes-file "${NOTES_FILE}" --draft=false --latest
+          else
+            # 先创建 Draft Release 上传全部资产，再切换为正式发布，避免应用内更新器遇到资产未就绪的竞态
+            gh release create "${TAG_NAME}" --draft --title "${TAG_NAME}" --notes-file "${NOTES_FILE}"
+            gh release upload "${TAG_NAME}" "${DMG_PATH}" "${SUMS_PATH}" --clobber
+            gh release edit "${TAG_NAME}" --draft=false --latest
+          fi
+
+      - name: Cleanup temporary signing files
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${KEYCHAIN_PATH:-}" && -f "${KEYCHAIN_PATH}" ]]; then
+            security delete-keychain "${KEYCHAIN_PATH}" || true
+          fi
+          if [[ -n "${APPLE_API_KEY_PATH:-}" && -f "${APPLE_API_KEY_PATH}" ]]; then
+            rm -f "${APPLE_API_KEY_PATH}" || true
+          fi
