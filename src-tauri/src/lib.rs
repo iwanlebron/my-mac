@@ -251,6 +251,7 @@ pub fn run() {
             display::set_display_profile,
             display::set_display_gamma,
             display::apply_display_preset,
+            display::set_builtin_display_brightness,
             display::set_display_sync,
             updater::get_app_version,
             updater::check_for_updates,

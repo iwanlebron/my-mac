@@ -514,6 +514,8 @@ export const english = {
   "显示器音量": "Display Volume",
   "当前接口或显示器未响应 DDC/CI 硬件指令，可使用右侧的色彩描述文件与软件亮度/色温进行调节。": "This connection or monitor does not respond to DDC/CI commands. You can still adjust ICC profiles and software brightness/warmth.",
   "跟随 Mac 屏幕亮度同步": "Sync with Mac Display Brightness",
+  "Mac 内置屏亮度": "Mac Built-in Brightness",
+  "键盘或滑块调节 Mac 亮度时自动同步外接屏": "Auto-sync external display when adjusting Mac brightness",
   "内置屏幕当前亮度": "Built-in display brightness",
   "同步亮度偏移": "Sync Brightness Offset",
   "色彩描述文件与硬件白平衡": "Color Profile & Hardware White Balance",

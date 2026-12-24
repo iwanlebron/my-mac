@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+const SYNC_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const CACHE_TTL: Duration = Duration::from_secs(2);
 
 const VCP_BRIGHTNESS: u8 = 0x10;
@@ -333,6 +334,32 @@ fn get_builtin_brightness(display_id: CGDirectDisplayID) -> Option<u8> {
             Some((val * 100.0).round() as u8)
         } else {
             None
+        }
+    }
+}
+
+fn set_builtin_brightness(display_id: CGDirectDisplayID, percent: u8) -> Result<u8, String> {
+    type SetBrightnessFn = unsafe extern "C" fn(CGDirectDisplayID, f32) -> i32;
+    let clamped = percent.min(100);
+    let lib_path =
+        CString::new("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices")
+            .map_err(|e| e.to_string())?;
+    let sym_name = CString::new("DisplayServicesSetBrightness").map_err(|e| e.to_string())?;
+    unsafe {
+        let handle = libc::dlopen(lib_path.as_ptr(), libc::RTLD_LAZY);
+        if handle.is_null() {
+            return Err("无法加载 DisplayServices 框架".into());
+        }
+        let sym = libc::dlsym(handle, sym_name.as_ptr());
+        if sym.is_null() {
+            return Err("未找到 DisplayServicesSetBrightness 符号".into());
+        }
+        let func: SetBrightnessFn = std::mem::transmute(sym);
+        let rc = func(display_id, (clamped as f32) / 100.0);
+        if rc == 0 {
+            Ok(clamped)
+        } else {
+            Err(format!("设置 Mac 内置屏幕亮度失败 (err {})", rc))
         }
     }
 }
@@ -1335,6 +1362,58 @@ pub async fn apply_display_preset(
 }
 
 #[tauri::command]
+pub async fn set_builtin_display_brightness(
+    app: AppHandle,
+    percent: u8,
+    state: State<'_, Arc<DisplayState>>,
+) -> Result<DisplaySnapshot, String> {
+    let state_arc = Arc::clone(&state);
+    let snap = tokio::task::spawn_blocking(move || -> Result<DisplaySnapshot, String> {
+        let mut snap = state_arc
+            .latest_cached()
+            .unwrap_or_else(|| fetch_display_snapshot(&state_arc, true));
+        let builtin_id = snap
+            .builtin
+            .as_ref()
+            .map(|b| b.display_id)
+            .or_else(|| {
+                online_display_ids()
+                    .into_iter()
+                    .find(|&id| unsafe { CGDisplayIsBuiltin(id) != 0 })
+            })
+            .ok_or_else(|| "未检测到 Mac 内置屏幕".to_string())?;
+
+        let applied = set_builtin_brightness(builtin_id, percent)?;
+        if let Some(b) = snap.builtin.as_mut() {
+            b.brightness_percent = Some(applied);
+        }
+
+        // Also sync any external display that has built-in brightness sync enabled
+        for ext in snap.externals.iter_mut() {
+            if ext.sync_with_builtin && ext.ddc_supported {
+                let target_pct = (applied as i32 + ext.sync_offset).clamp(0, 100) as f32;
+                let target_val = ((ext.brightness_max as f32) * target_pct / 100.0).round() as u16;
+                if ext.brightness != Some(target_val)
+                    && write_ddc_control(&state_arc, ext.display_id, VCP_BRIGHTNESS, target_val)
+                        .is_ok()
+                {
+                    ext.brightness = Some(target_val);
+                }
+            }
+        }
+
+        snap.updated_at_ms = now_ms();
+        state_arc.store(snap.clone());
+        Ok(snap)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let _ = app.emit("display://status", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
 pub async fn set_display_sync(
     app: AppHandle,
     display_id: u32,
@@ -1419,6 +1498,7 @@ pub fn spawn_monitor_loop(app: AppHandle) {
                 tokio::time::sleep(POLL_INTERVAL).await;
                 continue;
             };
+            let has_externals = !ext_ids.is_empty();
 
             let topology_changed = match &last_external_ids {
                 None => true,
@@ -1492,7 +1572,12 @@ pub fn spawn_monitor_loop(app: AppHandle) {
                 last_builtin_brightness = builtin_pct;
             }
 
-            tokio::time::sleep(POLL_INTERVAL).await;
+            let sleep_dur = if has_externals {
+                SYNC_POLL_INTERVAL
+            } else {
+                POLL_INTERVAL
+            };
+            tokio::time::sleep(sleep_dur).await;
         }
     });
 }

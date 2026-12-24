@@ -110,11 +110,13 @@ export const DisplayView: React.FC<DisplayViewProps> = ({
   // Debounce timers per DDC control so rapid dragging doesn't flood I2C bus
   const ddcTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const gammaTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const builtinBrightnessTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       Object.values(ddcTimers.current).forEach(clearTimeout);
       if (gammaTimer.current) clearTimeout(gammaTimer.current);
+      if (builtinBrightnessTimer.current) clearTimeout(builtinBrightnessTimer.current);
     };
   }, []);
 
@@ -252,6 +254,31 @@ export const DisplayView: React.FC<DisplayViewProps> = ({
     } finally {
       setBusyPreset(null);
     }
+  };
+
+  const handleBuiltinBrightnessChange = (percent: number) => {
+    setErrorMsg(null);
+    onUpdateSnapshot({
+      ...snapshot,
+      builtin: snapshot.builtin
+        ? { ...snapshot.builtin, brightness_percent: percent }
+        : null,
+      externals: snapshot.externals.map((d) => {
+        if (!d.sync_with_builtin || !d.ddc_supported) return d;
+        const targetPct = Math.max(0, Math.min(100, percent + d.sync_offset));
+        return {
+          ...d,
+          brightness: Math.round((d.brightness_max * targetPct) / 100),
+        };
+      }),
+    });
+
+    if (builtinBrightnessTimer.current) clearTimeout(builtinBrightnessTimer.current);
+    builtinBrightnessTimer.current = setTimeout(() => {
+      invoke<DisplaySnapshot>("set_builtin_display_brightness", { percent })
+        .then((next) => onUpdateSnapshot(next))
+        .catch((err) => setErrorMsg(String(err)));
+    }, 35);
   };
 
   const handleSyncChange = async (enabled: boolean, offset: number) => {
@@ -501,56 +528,79 @@ export const DisplayView: React.FC<DisplayViewProps> = ({
             </div>
           )}
 
-          {/* Sync with Built-in MacBook Display */}
-          {snapshot.builtin && active.ddc_supported && (
+          {/* Built-in MacBook Display Brightness & Sync */}
+          {snapshot.builtin && (
             <div className="pt-3 border-t border-[var(--mac-divider)] space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--mac-text)]">
-                    <Link2 className="w-3.5 h-3.5 text-[var(--mac-accent)]" />
-                    <span>{t("跟随 Mac 屏幕亮度同步")}</span>
-                  </div>
-                  <div className="text-[11px] text-[var(--mac-text-secondary)] mt-0.5 tabular-nums">
-                    {t("内置屏幕当前亮度")}:{" "}
-                    {snapshot.builtin.brightness_percent !== null
-                      ? `${snapshot.builtin.brightness_percent}%`
-                      : "—"}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={active.sync_with_builtin}
-                  onClick={() => handleSyncChange(!active.sync_with_builtin, active.sync_offset)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition cursor-pointer ${
-                    active.sync_with_builtin ? "bg-[var(--mac-accent)]" : "bg-[var(--mac-track)]"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                      active.sync_with_builtin ? "translate-x-4.5" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {active.sync_with_builtin && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11.5px]">
-                    <span className="text-[var(--mac-text-secondary)]">{t("同步亮度偏移")}</span>
+              {snapshot.builtin.brightness_percent !== null && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="flex items-center gap-1.5 text-[var(--mac-text-secondary)]">
+                      <Laptop className="w-3.5 h-3.5" />
+                      {t("Mac 内置屏亮度")}
+                    </span>
                     <span className="font-medium tabular-nums text-[var(--mac-text)]">
-                      {active.sync_offset > 0 ? `+${active.sync_offset}%` : `${active.sync_offset}%`}
+                      {snapshot.builtin.brightness_percent}%
                     </span>
                   </div>
                   <input
                     type="range"
-                    min={-50}
-                    max={50}
-                    value={active.sync_offset}
-                    onChange={(e) => handleSyncChange(true, Number(e.target.value))}
+                    min={0}
+                    max={100}
+                    value={snapshot.builtin.brightness_percent}
+                    onChange={(e) => handleBuiltinBrightnessChange(Number(e.target.value))}
                     className="w-full h-1.5 accent-[var(--mac-accent)] cursor-pointer"
                   />
                 </div>
+              )}
+
+              {active.ddc_supported && (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--mac-text)]">
+                        <Link2 className="w-3.5 h-3.5 text-[var(--mac-accent)]" />
+                        <span>{t("跟随 Mac 屏幕亮度同步")}</span>
+                      </div>
+                      <div className="text-[11px] text-[var(--mac-text-secondary)] mt-0.5">
+                        {t("键盘或滑块调节 Mac 亮度时自动同步外接屏")}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={active.sync_with_builtin}
+                      onClick={() => handleSyncChange(!active.sync_with_builtin, active.sync_offset)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition cursor-pointer ${
+                        active.sync_with_builtin ? "bg-[var(--mac-accent)]" : "bg-[var(--mac-track)]"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          active.sync_with_builtin ? "translate-x-4.5" : "translate-x-0.5"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {active.sync_with_builtin && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11.5px]">
+                        <span className="text-[var(--mac-text-secondary)]">{t("同步亮度偏移")}</span>
+                        <span className="font-medium tabular-nums text-[var(--mac-text)]">
+                          {active.sync_offset > 0 ? `+${active.sync_offset}%` : `${active.sync_offset}%`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-50}
+                        max={50}
+                        value={active.sync_offset}
+                        onChange={(e) => handleSyncChange(true, Number(e.target.value))}
+                        className="w-full h-1.5 accent-[var(--mac-accent)] cursor-pointer"
+                      />
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
