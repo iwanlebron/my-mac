@@ -622,3 +622,69 @@ export interface AirPodsSnapshot {
   devices: AirPodsDevice[];
   updated_at_ms: number;
 }
+
+export interface DisplayColorProfile {
+  id: string;
+  name: string;
+  path: string | null;
+}
+
+export interface DisplayGammaAdjust {
+  warmth: number;
+  gamma: number;
+  software_brightness: number;
+}
+
+export interface BuiltinDisplayInfo {
+  display_id: number;
+  name: string;
+  width: number;
+  height: number;
+  pixel_width: number;
+  pixel_height: number;
+  refresh_rate: number | null;
+  brightness_percent: number | null;
+}
+
+export interface ExternalDisplay {
+  display_id: number;
+  uuid: string;
+  name: string;
+  vendor_id: string | null;
+  product_id: string | null;
+  year: number | null;
+  week: number | null;
+  width: number;
+  height: number;
+  pixel_width: number;
+  pixel_height: number;
+  refresh_rate: number | null;
+  is_hidpi: boolean;
+  is_main: boolean;
+  ddc_supported: boolean;
+  brightness: number | null;
+  brightness_max: number;
+  contrast: number | null;
+  contrast_max: number;
+  volume: number | null;
+  volume_max: number;
+  red_gain: number | null;
+  green_gain: number | null;
+  blue_gain: number | null;
+  gain_max: number;
+  color_preset: number | null;
+  active_profile_id: string;
+  active_profile_name: string;
+  available_profiles: DisplayColorProfile[];
+  gamma_adjust: DisplayGammaAdjust;
+  active_preset: string;
+  sync_with_builtin: boolean;
+  sync_offset: number;
+}
+
+export interface DisplaySnapshot {
+  connected: boolean;
+  builtin: BuiltinDisplayInfo | null;
+  externals: ExternalDisplay[];
+  updated_at_ms: number;
+}

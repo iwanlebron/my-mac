@@ -4,6 +4,7 @@ mod autostart;
 mod brew;
 mod disk_analyzer;
 mod disk_bench;
+mod display;
 mod docker;
 mod env_path;
 mod i18n;
@@ -23,6 +24,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuil
 use ai_usage::AiUsageState;
 use airpods::AirPodsState;
 use brew::BrewState;
+use display::DisplayState;
 use docker::DockerState;
 use i18n::tr;
 use iphone::IphoneState;
@@ -244,6 +246,12 @@ pub fn run() {
             iphone::uninstall_iphone_app,
             iphone::install_ideviceinstaller,
             airpods::get_airpods_status,
+            display::get_display_status,
+            display::set_display_ddc,
+            display::set_display_profile,
+            display::set_display_gamma,
+            display::apply_display_preset,
+            display::set_display_sync,
             updater::get_app_version,
             updater::check_for_updates,
             updater::install_update,
@@ -261,6 +269,7 @@ pub fn run() {
             app.manage(AiUsageState::new(app.path().app_cache_dir().ok()));
             app.manage(UpdaterState::new(app.path().app_cache_dir().ok()));
             app.manage(SpeedTestState::new(app.path().app_data_dir().ok()));
+            app.manage(Arc::new(DisplayState::new(app.path().app_data_dir().ok())));
             app.manage(disk_bench::DiskBenchState::new());
             // Attach native macOS Application Menu with "设置… (⌘,)" and "检查更新…"
             if let Ok(menu) = Menu::default(app.handle()) {
@@ -372,6 +381,9 @@ pub fn run() {
 
             // Watch Bluetooth AirPods connection & battery status
             airpods::spawn_monitor_loop(app.handle().clone());
+
+            // Watch external displays (DDC/CI & built-in brightness sync)
+            display::spawn_monitor_loop(app.handle().clone());
 
             Ok(())
         })

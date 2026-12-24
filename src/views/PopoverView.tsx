@@ -17,15 +17,17 @@ import {
   Layers,
   Loader2,
   MemoryStick,
+  Monitor,
   Package,
   Power,
   RefreshCw,
   Settings,
+  Sun,
   Thermometer,
   Wifi,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import { AirPodsSnapshot, BrewService, DockerEngineStatus, SystemSnapshot, TrayDevStatus } from "../types";
+import { AirPodsSnapshot, BrewService, DisplaySnapshot, DockerEngineStatus, SystemSnapshot, TrayDevStatus } from "../types";
 import {
   formatBytes,
   formatCountdownFromEpoch,
@@ -70,6 +72,7 @@ export const PopoverView: React.FC = () => {
     quotas: null,
   });
   const [airpods, setAirpods] = useState<AirPodsSnapshot | null>(null);
+  const [displaySnap, setDisplaySnap] = useState<DisplaySnapshot | null>(null);
   const [refreshingDev, setRefreshingDev] = useState(false);
   const [brewExpanded, setBrewExpanded] = useState(false);
   const [togglingDocker, setTogglingDocker] = useState(false);
@@ -96,7 +99,7 @@ export const PopoverView: React.FC = () => {
       cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [brewExpanded, devStatus.services?.length, snap !== null, airpods?.connected]);
+  }, [brewExpanded, devStatus.services?.length, snap !== null, airpods?.connected, displaySnap?.connected, displaySnap?.externals.length]);
 
   const [visible, setVisible] = useState(true);
 
@@ -114,6 +117,9 @@ export const PopoverView: React.FC = () => {
         .catch(() => {});
       invoke<AirPodsSnapshot>("get_airpods_status", { force: false })
         .then((status) => setAirpods(status))
+        .catch(() => {});
+      invoke<DisplaySnapshot>("get_display_status", { force: false })
+        .then((status) => setDisplaySnap(status))
         .catch(() => {});
     });
     const unlistenHidden = listen("popover://hidden", () => {
@@ -166,6 +172,12 @@ export const PopoverView: React.FC = () => {
       })
       .catch(() => {});
 
+    invoke<DisplaySnapshot>("get_display_status", { force: false })
+      .then((status) => {
+        if (active) setDisplaySnap(status);
+      })
+      .catch(() => {});
+
     const unlistenTick = listen<SystemSnapshot>("metrics://tick", ({ payload }) => {
       if (active) setSnap(payload);
     });
@@ -178,11 +190,16 @@ export const PopoverView: React.FC = () => {
       if (active) setAirpods(payload);
     });
 
+    const unlistenDisplay = listen<DisplaySnapshot>("display://status", ({ payload }) => {
+      if (active) setDisplaySnap(payload);
+    });
+
     return () => {
       active = false;
       unlistenTick.then((off) => off()).catch(() => {});
       unlistenDev.then((off) => off()).catch(() => {});
       unlistenAirpods.then((off) => off()).catch(() => {});
+      unlistenDisplay.then((off) => off()).catch(() => {});
     };
   }, [visible]);
 
@@ -590,6 +607,64 @@ export const PopoverView: React.FC = () => {
                 : "—"}
             </div>
           </button>
+
+          {/* External Display Row (shown only when connected) */}
+          {displaySnap?.connected &&
+            displaySnap.externals.map((ext) => {
+              const pct =
+                ext.brightness !== null && ext.brightness_max > 0
+                  ? Math.round((ext.brightness / ext.brightness_max) * 100)
+                  : null;
+              return (
+                <div key={ext.display_id} className="px-2.5 py-2 space-y-1.5">
+                  <button
+                    onClick={() => openMain("display")}
+                    className="w-full flex items-center justify-between gap-2 hover:opacity-80 transition text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-6 h-6 rounded-full bg-[var(--mac-accent-soft)] text-[var(--mac-accent)] flex items-center justify-center shrink-0">
+                        <Monitor className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="text-[12px] font-medium truncate">{ext.name}</span>
+                    </div>
+                    <div className="flex items-center gap-1 text-[10.5px] text-[var(--mac-text-secondary)] tabular-nums shrink-0">
+                      <span>{pct !== null ? `${pct}%` : `${ext.width}×${ext.height}`}</span>
+                      <ChevronRight className="w-3.5 h-3.5 text-[var(--mac-text-tertiary)]" />
+                    </div>
+                  </button>
+                  {ext.ddc_supported && ext.brightness !== null && (
+                    <div className="flex items-center gap-2 pl-8 pr-0.5">
+                      <Sun className="w-3 h-3 text-[var(--mac-text-tertiary)] shrink-0" />
+                      <input
+                        type="range"
+                        min={0}
+                        max={ext.brightness_max}
+                        value={ext.brightness}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setDisplaySnap((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  externals: prev.externals.map((d) =>
+                                    d.display_id === ext.display_id ? { ...d, brightness: val } : d
+                                  ),
+                                }
+                              : prev
+                          );
+                          invoke<DisplaySnapshot>("set_display_ddc", {
+                            displayId: ext.display_id,
+                            control: "brightness",
+                            value: val,
+                          }).catch(() => {});
+                        }}
+                        className="w-full h-1.5 accent-[var(--mac-accent)] cursor-pointer"
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
 
           {/* AirPods Row (shown only when connected) */}
           {(() => {
