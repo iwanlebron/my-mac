@@ -1,4 +1,5 @@
 mod ai_usage;
+mod airpods;
 mod autostart;
 mod brew;
 mod disk_analyzer;
@@ -20,6 +21,7 @@ use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use ai_usage::AiUsageState;
+use airpods::AirPodsState;
 use brew::BrewState;
 use docker::DockerState;
 use i18n::tr;
@@ -166,6 +168,7 @@ pub fn run() {
     let process_state = processes::ProcessMonitorState::new();
     let disk_analyzer_state = Arc::new(disk_analyzer::DiskAnalyzerState::new());
     let iphone_state = Arc::new(IphoneState::new());
+    let airpods_state = Arc::new(AirPodsState::new());
 
     let metrics_for_loop = Arc::clone(&metrics_state);
 
@@ -176,6 +179,7 @@ pub fn run() {
         .manage(process_state)
         .manage(disk_analyzer_state)
         .manage(iphone_state)
+        .manage(airpods_state)
         .invoke_handler(tauri::generate_handler![
             open_main_window,
             open_settings_window,
@@ -239,6 +243,7 @@ pub fn run() {
             iphone::get_iphone_app_icons,
             iphone::uninstall_iphone_app,
             iphone::install_ideviceinstaller,
+            airpods::get_airpods_status,
             updater::get_app_version,
             updater::check_for_updates,
             updater::install_update,
@@ -364,6 +369,9 @@ pub fn run() {
 
             // Watch USB iPhone presence so the sidebar entry appears only when connected
             iphone::spawn_monitor_loop(app.handle().clone());
+
+            // Watch Bluetooth AirPods connection & battery status
+            airpods::spawn_monitor_loop(app.handle().clone());
 
             Ok(())
         })

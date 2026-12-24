@@ -13,6 +13,7 @@ import {
   Cpu,
   Gauge,
   HardDrive,
+  Headphones,
   Layers,
   Loader2,
   MemoryStick,
@@ -24,7 +25,7 @@ import {
   Wifi,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import { BrewService, DockerEngineStatus, SystemSnapshot, TrayDevStatus } from "../types";
+import { AirPodsSnapshot, BrewService, DockerEngineStatus, SystemSnapshot, TrayDevStatus } from "../types";
 import {
   formatBytes,
   formatCountdownFromEpoch,
@@ -68,6 +69,7 @@ export const PopoverView: React.FC = () => {
     docker: null,
     quotas: null,
   });
+  const [airpods, setAirpods] = useState<AirPodsSnapshot | null>(null);
   const [refreshingDev, setRefreshingDev] = useState(false);
   const [brewExpanded, setBrewExpanded] = useState(false);
   const [togglingDocker, setTogglingDocker] = useState(false);
@@ -94,7 +96,7 @@ export const PopoverView: React.FC = () => {
       cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [brewExpanded, devStatus.services?.length, snap !== null]);
+  }, [brewExpanded, devStatus.services?.length, snap !== null, airpods?.connected]);
 
   const [visible, setVisible] = useState(true);
 
@@ -109,6 +111,9 @@ export const PopoverView: React.FC = () => {
         .catch(() => {});
       invoke<TrayDevStatus>("get_tray_dev_status")
         .then((status) => setDevStatus(status))
+        .catch(() => {});
+      invoke<AirPodsSnapshot>("get_airpods_status", { force: false })
+        .then((status) => setAirpods(status))
         .catch(() => {});
     });
     const unlistenHidden = listen("popover://hidden", () => {
@@ -155,6 +160,12 @@ export const PopoverView: React.FC = () => {
       })
       .catch(() => {});
 
+    invoke<AirPodsSnapshot>("get_airpods_status", { force: false })
+      .then((status) => {
+        if (active) setAirpods(status);
+      })
+      .catch(() => {});
+
     const unlistenTick = listen<SystemSnapshot>("metrics://tick", ({ payload }) => {
       if (active) setSnap(payload);
     });
@@ -163,10 +174,15 @@ export const PopoverView: React.FC = () => {
       if (active) setDevStatus(payload);
     });
 
+    const unlistenAirpods = listen<AirPodsSnapshot>("airpods://status", ({ payload }) => {
+      if (active) setAirpods(payload);
+    });
+
     return () => {
       active = false;
       unlistenTick.then((off) => off()).catch(() => {});
       unlistenDev.then((off) => off()).catch(() => {});
+      unlistenAirpods.then((off) => off()).catch(() => {});
     };
   }, [visible]);
 
@@ -574,6 +590,37 @@ export const PopoverView: React.FC = () => {
                 : "—"}
             </div>
           </button>
+
+          {/* AirPods Row (shown only when connected) */}
+          {(() => {
+            const connectedAirpods = airpods?.devices.find((d) => d.connected);
+            if (!connectedAirpods) return null;
+            const parts: string[] = [];
+            if (connectedAirpods.battery_main !== null) {
+              parts.push(`${connectedAirpods.battery_main}%`);
+            } else {
+              if (connectedAirpods.battery_left !== null) parts.push(`L ${connectedAirpods.battery_left}%`);
+              if (connectedAirpods.battery_right !== null) parts.push(`R ${connectedAirpods.battery_right}%`);
+              if (connectedAirpods.battery_case !== null) parts.push(`${t("盒")} ${connectedAirpods.battery_case}%`);
+            }
+            return (
+              <button
+                onClick={() => openMain("airpods")}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[var(--mac-hover)] transition text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-6 h-6 rounded-full bg-[var(--mac-accent-soft)] text-[var(--mac-accent)] flex items-center justify-center shrink-0">
+                    <Headphones className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="text-[12px] font-medium truncate">{connectedAirpods.name}</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--mac-text-secondary)] tabular-nums shrink-0">
+                  <span>{parts.length > 0 ? parts.join(" · ") : t("已连接")}</span>
+                  <ChevronRight className="w-3.5 h-3.5 text-[var(--mac-text-tertiary)]" />
+                </div>
+              </button>
+            );
+          })()}
         </div>
 
         {/* Developer Services & AI Quotas Grouped Tile */}

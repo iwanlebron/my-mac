@@ -115,12 +115,52 @@ pub struct IphoneState {
     icon_cache: Mutex<HashMap<String, Option<String>>>,
 }
 
+fn icon_cache_file_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(
+        std::path::PathBuf::from(home)
+            .join("Library/Caches/MyMacPulse/iphone_app_icons.json"),
+    )
+}
+
+fn load_disk_icon_cache() -> HashMap<String, Option<String>> {
+    let Some(path) = icon_cache_file_path() else {
+        return HashMap::new();
+    };
+    let Ok(bytes) = std::fs::read(path) else {
+        return HashMap::new();
+    };
+    let Ok(map) = serde_json::from_slice::<HashMap<String, String>>(&bytes) else {
+        return HashMap::new();
+    };
+    map.into_iter()
+        .filter(|(k, v)| !k.is_empty() && v.starts_with("https://"))
+        .map(|(k, v)| (k, Some(v)))
+        .collect()
+}
+
+fn save_disk_icon_cache(cache: &HashMap<String, Option<String>>) {
+    let Some(path) = icon_cache_file_path() else {
+        return;
+    };
+    let hits: HashMap<&str, &str> = cache
+        .iter()
+        .filter_map(|(k, v)| v.as_deref().map(|url| (k.as_str(), url)))
+        .collect();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(bytes) = serde_json::to_vec(&hits) {
+        let _ = std::fs::write(path, bytes);
+    }
+}
+
 impl IphoneState {
     pub fn new() -> Self {
         Self {
             cache: Mutex::new(None),
             installing: Mutex::new(false),
-            icon_cache: Mutex::new(HashMap::new()),
+            icon_cache: Mutex::new(load_disk_icon_cache()),
         }
     }
 
@@ -1270,33 +1310,54 @@ pub async fn get_iphone_app_icons(
 
     let missing_clone = missing.clone();
     let fetched = tokio::task::spawn_blocking(move || {
-        let mut map = HashMap::new();
-        for chunk in missing_clone.chunks(25) {
-            let cn = fetch_itunes_icons_batch(chunk, "cn");
-            map.extend(cn);
-            let still_missing: Vec<String> = chunk
+        let mut cn_map = HashMap::new();
+        let mut us_map = HashMap::new();
+        let chunks: Vec<&[String]> = missing_clone.chunks(50).collect();
+
+        std::thread::scope(|s| {
+            let handles: Vec<_> = chunks
                 .iter()
-                .filter(|id| !map.contains_key(*id))
-                .cloned()
+                .flat_map(|chunk| {
+                    let chunk_cn = *chunk;
+                    let chunk_us = *chunk;
+                    [
+                        s.spawn(move || ("cn", fetch_itunes_icons_batch(chunk_cn, "cn"))),
+                        s.spawn(move || ("us", fetch_itunes_icons_batch(chunk_us, "us"))),
+                    ]
+                })
                 .collect();
-            if !still_missing.is_empty() {
-                let us = fetch_itunes_icons_batch(&still_missing, "us");
-                map.extend(us);
+
+            for handle in handles {
+                if let Ok((region, partial)) = handle.join() {
+                    if region == "cn" {
+                        cn_map.extend(partial);
+                    } else {
+                        us_map.extend(partial);
+                    }
+                }
             }
-        }
-        map
+        });
+
+        let mut merged = us_map;
+        merged.extend(cn_map);
+        merged
     })
     .await
     .map_err(|e| e.to_string())?;
 
+    let mut updated_disk = false;
     if let Ok(mut cache) = state.icon_cache.lock() {
         for bid in missing {
             if let Some(url) = fetched.get(&bid) {
                 cache.insert(bid.clone(), Some(url.clone()));
                 result.insert(bid, url.clone());
+                updated_disk = true;
             } else {
                 cache.insert(bid, None);
             }
+        }
+        if updated_disk {
+            save_disk_icon_cache(&cache);
         }
     }
 

@@ -10,6 +10,8 @@ import {
   Cable,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Copy,
   Download,
@@ -96,6 +98,7 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
   const [appsError, setAppsError] = useState<string | null>(null);
   const [appsQuery, setAppsQuery] = useState("");
   const [appsSort, setAppsSort] = useState<"name" | "bundle">("name");
+  const [appsPage, setAppsPage] = useState(1);
   const [appIcons, setAppIcons] = useState<Record<string, string>>({});
   const [brokenIcons, setBrokenIcons] = useState<Record<string, boolean>>({});
   const [uninstallTarget, setUninstallTarget] = useState<IphoneApp | null>(null);
@@ -164,6 +167,10 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
       logEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   }, [installLogs, logOpen]);
+
+  useEffect(() => {
+    setAppsPage(1);
+  }, [appsQuery, appsSort, selectedUdid]);
 
   useEffect(() => {
     if (!toast) return;
@@ -814,72 +821,111 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
                 <div className="py-10 text-center text-[12.5px] text-[var(--mac-text-secondary)]">
                   {t("没有匹配的应用")}
                 </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[520px] overflow-y-auto pr-1">
-                  {filteredApps.map((app) => (
-                    <div
-                      key={app.bundle_id}
-                      className="mac-subcard px-3 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--mac-hover)] transition"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {appIcons[app.bundle_id] && !brokenIcons[app.bundle_id] ? (
-                          <img
-                            src={appIcons[app.bundle_id]}
-                            alt={app.name}
-                            className="w-8 h-8 rounded-[9px] object-cover shrink-0 shadow-xs border border-[var(--mac-border)]"
-                            loading="lazy"
-                            onError={() =>
-                              setBrokenIcons((prev) => ({ ...prev, [app.bundle_id]: true }))
-                            }
-                          />
-                        ) : (
-                          <div className="w-8 h-8 rounded-[9px] bg-[var(--mac-accent-soft)] text-[var(--mac-accent)] flex items-center justify-center text-[13px] font-semibold shrink-0">
-                            {app.name.slice(0, 1).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[12.5px] font-medium text-[var(--mac-text)] truncate">
-                              {app.name}
-                            </span>
-                            {app.version && (
-                              <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-[var(--mac-card)] text-[var(--mac-text-tertiary)] tabular-nums shrink-0">
-                                {app.version}
-                              </span>
+              ) : (() => {
+                const APPS_PER_PAGE = 8;
+                const totalPages = Math.max(1, Math.ceil(filteredApps.length / APPS_PER_PAGE));
+                const currentPage = Math.min(appsPage, totalPages);
+                const startIdx = (currentPage - 1) * APPS_PER_PAGE;
+                const pagedApps = filteredApps.slice(startIdx, startIdx + APPS_PER_PAGE);
+
+                return (
+                  <>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {pagedApps.map((app) => (
+                        <div
+                          key={app.bundle_id}
+                          className="mac-subcard px-4 py-3.5 flex items-center justify-between gap-3.5 hover:bg-[var(--mac-hover)] transition"
+                        >
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            {appIcons[app.bundle_id] && !brokenIcons[app.bundle_id] ? (
+                              <img
+                                src={appIcons[app.bundle_id]}
+                                alt={app.name}
+                                className="w-11 h-11 rounded-[12px] object-cover shrink-0 shadow-xs border border-[var(--mac-border)]"
+                                decoding="async"
+                                onError={() =>
+                                  setBrokenIcons((prev) => ({ ...prev, [app.bundle_id]: true }))
+                                }
+                              />
+                            ) : (
+                              <div className="w-11 h-11 rounded-[12px] bg-[var(--mac-accent-soft)] text-[var(--mac-accent)] flex items-center justify-center text-[16px] font-semibold shrink-0">
+                                {app.name.slice(0, 1).toUpperCase()}
+                              </div>
                             )}
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[14px] font-medium text-[var(--mac-text)] truncate">
+                                  {app.name}
+                                </span>
+                                {app.version && (
+                                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--mac-card)] text-[var(--mac-text-tertiary)] tabular-nums shrink-0">
+                                    {app.version}
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className="text-[11.5px] font-mono text-[var(--mac-text-tertiary)] truncate select-text"
+                                title={app.bundle_id}
+                              >
+                                {app.bundle_id}
+                              </div>
+                            </div>
                           </div>
-                          <div
-                            className="text-[10.5px] font-mono text-[var(--mac-text-tertiary)] truncate select-text"
-                            title={app.bundle_id}
-                          >
-                            {app.bundle_id}
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              onClick={() => handleCopyBundleId(app.bundle_id)}
+                              className="p-2 rounded-lg text-[var(--mac-text-tertiary)] hover:text-[var(--mac-text)] hover:bg-[var(--mac-card)] transition cursor-pointer"
+                              title={app.bundle_id}
+                            >
+                              {copiedBundle === app.bundle_id ? (
+                                <Check className="w-4 h-4 text-[var(--mac-green-bar)]" />
+                              ) : (
+                                <Copy className="w-4 h-4" />
+                              )}
+                            </button>
+                            <button
+                              onClick={() => setUninstallTarget(app)}
+                              className="p-2 rounded-lg text-[var(--mac-text-tertiary)] hover:text-[var(--mac-red)] hover:bg-[var(--mac-red-soft)] transition cursor-pointer"
+                              title={t("卸载")}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          onClick={() => handleCopyBundleId(app.bundle_id)}
-                          className="p-1.5 rounded-md text-[var(--mac-text-tertiary)] hover:text-[var(--mac-text)] hover:bg-[var(--mac-card)] transition cursor-pointer"
-                          title={app.bundle_id}
-                        >
-                          {copiedBundle === app.bundle_id ? (
-                            <Check className="w-3.5 h-3.5 text-[var(--mac-green-bar)]" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          onClick={() => setUninstallTarget(app)}
-                          className="p-1.5 rounded-md text-[var(--mac-text-tertiary)] hover:text-[var(--mac-red)] hover:bg-[var(--mac-red-soft)] transition cursor-pointer"
-                          title={t("卸载")}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              )}
+
+                    {totalPages > 1 && (
+                      <div className="flex items-center justify-between pt-2 border-t border-[var(--mac-divider)]">
+                        <span className="text-[11px] text-[var(--mac-text-tertiary)] tabular-nums">
+                          {startIdx + 1}–{Math.min(startIdx + APPS_PER_PAGE, filteredApps.length)} / {filteredApps.length}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => setAppsPage(Math.max(1, currentPage - 1))}
+                            disabled={currentPage <= 1}
+                            title={t("上一页")}
+                            className="p-1 rounded-md text-[var(--mac-text-secondary)] hover:text-[var(--mac-text)] hover:bg-[var(--mac-hover)] transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          <span className="text-[11.5px] font-medium text-[var(--mac-text-secondary)] tabular-nums min-w-[44px] text-center">
+                            {currentPage} / {totalPages}
+                          </span>
+                          <button
+                            onClick={() => setAppsPage(Math.min(totalPages, currentPage + 1))}
+                            disabled={currentPage >= totalPages}
+                            title={t("下一页")}
+                            className="p-1 rounded-md text-[var(--mac-text-secondary)] hover:text-[var(--mac-text)] hover:bg-[var(--mac-hover)] transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
         </section>

@@ -8,12 +8,13 @@ import {
   Box,
   Gauge,
   HardDrive,
+  Headphones,
   ListTree,
   Package,
   Settings,
   Smartphone,
 } from "lucide-react";
-import { IphoneSnapshot, SystemSnapshot } from "./types";
+import { AirPodsSnapshot, IphoneSnapshot, SystemSnapshot } from "./types";
 import { HardwareView } from "./views/HardwareView";
 import { DiskAnalyzerView } from "./views/DiskAnalyzerView";
 import { ProcessesView } from "./views/ProcessesView";
@@ -22,10 +23,11 @@ import { HomebrewView } from "./views/HomebrewView";
 import { DockerView } from "./views/DockerView";
 import { AiUsageView } from "./views/AiUsageView";
 import { IphoneView } from "./views/IphoneView";
+import { AirPodsView } from "./views/AirPodsView";
 import { SettingsView } from "./views/SettingsView";
 import { PopoverView } from "./views/PopoverView";
 
-type TabId = "hardware" | "processes" | "disk" | "network" | "homebrew" | "docker" | "ai" | "iphone";
+type TabId = "hardware" | "processes" | "disk" | "network" | "homebrew" | "docker" | "ai" | "iphone" | "airpods";
 
 // Only monitoring tabs subscribe to live samples. Rust retains the last 60 while away.
 function MonitorView({
@@ -71,6 +73,8 @@ const MainLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabId>("hardware");
   const [iphoneSnapshot, setIphoneSnapshot] = useState<IphoneSnapshot | null>(null);
   const [iphoneRefreshing, setIphoneRefreshing] = useState(false);
+  const [airpodsSnapshot, setAirpodsSnapshot] = useState<AirPodsSnapshot | null>(null);
+  const [airpodsRefreshing, setAirpodsRefreshing] = useState(false);
 
   const refreshIphone = async () => {
     setIphoneRefreshing(true);
@@ -84,6 +88,18 @@ const MainLayout: React.FC = () => {
     }
   };
 
+  const refreshAirpods = async () => {
+    setAirpodsRefreshing(true);
+    try {
+      const snap = await invoke<AirPodsSnapshot>("get_airpods_status", { force: true });
+      setAirpodsSnapshot(snap);
+    } catch {
+      // ignore
+    } finally {
+      setAirpodsRefreshing(false);
+    }
+  };
+
   useEffect(() => {
     document.documentElement.removeAttribute("data-theme");
     invoke("set_window_theme", { theme: "system" }).catch(() => {});
@@ -92,9 +108,13 @@ const MainLayout: React.FC = () => {
       .then((snap) => setIphoneSnapshot(snap))
       .catch(() => {});
 
+    invoke<AirPodsSnapshot>("get_airpods_status", { force: false })
+      .then((snap) => setAirpodsSnapshot(snap))
+      .catch(() => {});
+
     const unlistenNav = listen<string>("app://navigate", (ev) => {
       const target = ev.payload as TabId;
-      if (["hardware", "processes", "disk", "network", "homebrew", "docker", "ai", "iphone"].includes(target)) {
+      if (["hardware", "processes", "disk", "network", "homebrew", "docker", "ai", "iphone", "airpods"].includes(target)) {
         setActiveTab(target);
       }
     });
@@ -103,14 +123,20 @@ const MainLayout: React.FC = () => {
       setIphoneSnapshot(ev.payload);
     });
 
+    const unlistenAirpods = listen<AirPodsSnapshot>("airpods://status", (ev) => {
+      setAirpodsSnapshot(ev.payload);
+    });
+
     return () => {
       unlistenNav.then((off) => off()).catch(() => {});
       unlistenIphone.then((off) => off()).catch(() => {});
+      unlistenAirpods.then((off) => off()).catch(() => {});
     };
   }, []);
 
   const iphoneConnected = Boolean(iphoneSnapshot?.connected && iphoneSnapshot.devices.length > 0);
   const primaryIphone = iphoneSnapshot?.devices[0];
+  const airpodsConnected = Boolean(airpodsSnapshot?.connected);
 
   const navGroups: Array<{
     title: string;
@@ -161,6 +187,14 @@ const MainLayout: React.FC = () => {
             ? primaryIphone?.is_charging
               ? "text-[var(--mac-green-bar)]"
               : "text-[var(--mac-accent)]"
+            : "text-[var(--mac-text-tertiary)]",
+        },
+        {
+          id: "airpods" as TabId,
+          label: "AirPods",
+          icon: <Headphones className="w-4 h-4" />,
+          iconColor: airpodsConnected
+            ? "text-[var(--mac-accent)]"
             : "text-[var(--mac-text-tertiary)]",
         },
       ],
@@ -279,6 +313,13 @@ const MainLayout: React.FC = () => {
               snapshot={iphoneSnapshot}
               onRefresh={refreshIphone}
               refreshing={iphoneRefreshing}
+            />
+          )}
+          {activeTab === "airpods" && (
+            <AirPodsView
+              snapshot={airpodsSnapshot}
+              onRefresh={refreshAirpods}
+              refreshing={airpodsRefreshing}
             />
           )}
         </div>

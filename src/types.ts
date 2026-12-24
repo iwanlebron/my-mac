@@ -596,3 +596,29 @@ export interface IphoneAppsResponse {
   brew_available: boolean;
   apps: IphoneApp[];
 }
+
+export interface AirPodsDevice {
+  address: string;
+  name: string;
+  model_name: string | null;
+  product_id: string | null;
+  vendor_id: string | null;
+  connected: boolean;
+  minor_type: string | null;
+  battery_left: number | null;
+  battery_right: number | null;
+  battery_case: number | null;
+  battery_main: number | null;
+  rssi: number | null;
+  firmware_version: string | null;
+  case_version: string | null;
+  serial_number: string | null;
+  serial_number_left: string | null;
+  serial_number_right: string | null;
+}
+
+export interface AirPodsSnapshot {
+  connected: boolean;
+  devices: AirPodsDevice[];
+  updated_at_ms: number;
+}
