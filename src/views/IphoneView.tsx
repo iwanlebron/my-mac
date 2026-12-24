@@ -16,15 +16,24 @@ import {
   HardDrive,
   HeartPulse,
   Info,
+  LayoutGrid,
   RefreshCw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
   Terminal,
+  Trash2,
   Wifi,
   Zap,
 } from "lucide-react";
-import { IphoneDevice, IphoneInstallLogEvent, IphoneSnapshot } from "../types";
+import {
+  IphoneApp,
+  IphoneAppsResponse,
+  IphoneDevice,
+  IphoneInstallLogEvent,
+  IphoneSnapshot,
+} from "../types";
 import { formatBytes } from "../utils/format";
 
 interface IphoneViewProps {
@@ -78,12 +87,49 @@ function DetailRow({ label, value, mono = false }: { label: string; value?: stri
 export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, refreshing }) => {
   const { t } = useI18n();
   const [selectedUdid, setSelectedUdid] = useState<string | null>(null);
+  const [subTab, setSubTab] = useState<"overview" | "apps">("overview");
   const [installing, setInstalling] = useState(false);
   const [installLogs, setInstallLogs] = useState<Array<{ line: string; stream: string }>>([]);
   const [logOpen, setLogOpen] = useState(false);
+  const [appsData, setAppsData] = useState<IphoneAppsResponse | null>(null);
+  const [appsLoading, setAppsLoading] = useState(false);
+  const [appsError, setAppsError] = useState<string | null>(null);
+  const [appsQuery, setAppsQuery] = useState("");
+  const [appsSort, setAppsSort] = useState<"name" | "bundle">("name");
+  const [appIcons, setAppIcons] = useState<Record<string, string>>({});
+  const [brokenIcons, setBrokenIcons] = useState<Record<string, boolean>>({});
+  const [uninstallTarget, setUninstallTarget] = useState<IphoneApp | null>(null);
+  const [uninstalling, setUninstalling] = useState(false);
+  const [appsInstalling, setAppsInstalling] = useState(false);
+  const [appsInstallLogs, setAppsInstallLogs] = useState<Array<{ line: string; stream: string }>>([]);
+  const [appsLogOpen, setAppsLogOpen] = useState(false);
+  const [copiedBundle, setCopiedBundle] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
+
+  const loadApps = async (udid: string) => {
+    setAppsLoading(true);
+    setAppsError(null);
+    try {
+      const res = await invoke<IphoneAppsResponse>("get_iphone_apps", { udid });
+      setAppsData(res);
+      if (res.ideviceinstaller_installed && res.apps.length > 0) {
+        const ids = res.apps.map((a) => a.bundle_id);
+        invoke<Record<string, string>>("get_iphone_app_icons", { bundleIds: ids })
+          .then((icons) => {
+            if (icons && Object.keys(icons).length > 0) {
+              setAppIcons((prev) => ({ ...prev, ...icons }));
+            }
+          })
+          .catch(() => {});
+      }
+    } catch (e) {
+      setAppsError(String(e));
+    } finally {
+      setAppsLoading(false);
+    }
+  };
 
   useEffect(() => {
     const unlisten = listen<IphoneInstallLogEvent>("iphone://install-log", (ev) => {
@@ -96,10 +142,22 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
         }
       }
     });
+    const unlistenApps = listen<IphoneInstallLogEvent>("iphone://apps-install-log", (ev) => {
+      const p = ev.payload;
+      setAppsInstallLogs((prev) => [...prev.slice(-200), { line: p.line, stream: p.stream }]);
+      if (p.done) {
+        setAppsInstalling(false);
+        if (p.success) {
+          const targetUdid = selectedUdid ?? snapshot?.devices[0]?.udid;
+          if (targetUdid) loadApps(targetUdid);
+        }
+      }
+    });
     return () => {
       unlisten.then((off) => off()).catch(() => {});
+      unlistenApps.then((off) => off()).catch(() => {});
     };
-  }, [onRefresh]);
+  }, [onRefresh, selectedUdid, snapshot?.devices]);
 
   useEffect(() => {
     if (logOpen) {
@@ -170,9 +228,9 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
     }
   };
 
-  const handleCopyCommand = async () => {
+  const handleCopyCommand = async (cmd = "brew install libimobiledevice") => {
     try {
-      await navigator.clipboard.writeText("brew install libimobiledevice");
+      await navigator.clipboard.writeText(cmd);
       setCopied(true);
       setToast(t("已复制命令"));
       setTimeout(() => setCopied(false), 1800);
@@ -180,6 +238,69 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
       // ignore clipboard errors
     }
   };
+
+  const handleInstallAppsTool = async () => {
+    setAppsInstallLogs([]);
+    setAppsLogOpen(true);
+    setAppsInstalling(true);
+    try {
+      await invoke("install_ideviceinstaller");
+    } catch (e) {
+      setAppsInstalling(false);
+      setToast(`${t("安装启动失败:")} ${e}`);
+    }
+  };
+
+  const handleCopyBundleId = async (bundleId: string) => {
+    try {
+      await navigator.clipboard.writeText(bundleId);
+      setCopiedBundle(bundleId);
+      setToast(t("已复制 Bundle ID"));
+      setTimeout(() => setCopiedBundle(null), 1600);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleConfirmUninstall = async () => {
+    if (!uninstallTarget || !activeDevice) return;
+    const target = uninstallTarget;
+    setUninstalling(true);
+    try {
+      await invoke("uninstall_iphone_app", {
+        udid: activeDevice.udid,
+        bundleId: target.bundle_id,
+      });
+      setAppsData((prev) =>
+        prev
+          ? { ...prev, apps: prev.apps.filter((a) => a.bundle_id !== target.bundle_id) }
+          : prev
+      );
+      setUninstallTarget(null);
+      setToast(`${t("已卸载")} ${target.name}`);
+    } catch (e) {
+      setToast(`${t("卸载失败:")} ${e}`);
+    } finally {
+      setUninstalling(false);
+    }
+  };
+
+  const filteredApps = (appsData?.apps ?? [])
+    .filter((app) => {
+      const q = appsQuery.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        app.name.toLowerCase().includes(q) ||
+        app.bundle_id.toLowerCase().includes(q) ||
+        app.version.toLowerCase().includes(q)
+      );
+    })
+    .slice()
+    .sort((a, b) =>
+      appsSort === "bundle"
+        ? a.bundle_id.toLowerCase().localeCompare(b.bundle_id.toLowerCase())
+        : a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+    );
 
   const displayTitle = activeDevice.device_name || activeDevice.product_name || activeDevice.name || "iPhone";
   const modelSubtitle =
@@ -235,6 +356,12 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
       activeDevice.ios_version ||
       activeDevice.build_version ||
       activeDevice.hardware_model ||
+      activeDevice.hardware_platform ||
+      activeDevice.cpu_architecture ||
+      activeDevice.baseband_version ||
+      activeDevice.carrier_name ||
+      activeDevice.sim_status ||
+      activeDevice.password_protected !== null ||
       activeDevice.model_number ||
       activeDevice.activation_state
   );
@@ -244,6 +371,36 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
   );
 
   const modelRegion = [activeDevice.model_number, activeDevice.region_info].filter(Boolean).join(" / ");
+  const carrierSim = [activeDevice.carrier_name, activeDevice.sim_status].filter(Boolean).join(" · ");
+  const adapterLabel = (() => {
+    const parts: string[] = [];
+    if (activeDevice.adapter_description) parts.push(activeDevice.adapter_description);
+    if (activeDevice.adapter_watts !== null) parts.push(`${activeDevice.adapter_watts}W`);
+    if (activeDevice.adapter_voltage_mv && activeDevice.adapter_current_ma) {
+      parts.push(
+        `${(activeDevice.adapter_voltage_mv / 1000).toFixed(0)}V/${(activeDevice.adapter_current_ma / 1000).toFixed(1)}A`
+      );
+    }
+    if (activeDevice.adapter_is_wireless === true) parts.push(t("无线充电"));
+    return parts.join(" · ");
+  })();
+  const liveInputWatts =
+    activeDevice.system_power_in_mw !== null
+      ? (activeDevice.system_power_in_mw / 1000).toFixed(2)
+      : null;
+  const batteryPowerWatts =
+    activeDevice.battery_power_mw !== null
+      ? (activeDevice.battery_power_mw / 1000).toFixed(2)
+      : null;
+  const systemLoadWatts =
+    activeDevice.system_load_mw !== null
+      ? (activeDevice.system_load_mw / 1000).toFixed(2)
+      : null;
+  const formatMinutes = (min: number) => {
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  };
 
   return (
     <div className="space-y-4 max-w-5xl mx-auto pb-4">
@@ -414,7 +571,7 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
                 )}
 
                 <button
-                  onClick={handleCopyCommand}
+                  onClick={() => handleCopyCommand()}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-mono bg-[var(--mac-grouped)] hover:bg-[var(--mac-hover)] text-[var(--mac-text)] transition cursor-pointer"
                 >
                   <Terminal className="w-3.5 h-3.5 text-[var(--mac-text-tertiary)]" />
@@ -500,8 +657,236 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
         </section>
       )}
 
-      {/* Core Metric Cards (visible when trusted) */}
+      {/* Sub-tab switcher when device is trusted */}
       {activeDevice.trusted && (
+        <div className="flex items-center justify-between gap-3">
+          <div className="mac-segmented">
+            <button
+              onClick={() => setSubTab("overview")}
+              className={`mac-segment-btn inline-flex items-center gap-1.5 ${
+                subTab === "overview" ? "mac-segment-btn-active" : ""
+              }`}
+            >
+              <Info className="w-3.5 h-3.5" />
+              <span>{t("概览")}</span>
+            </button>
+            <button
+              onClick={() => {
+                setSubTab("apps");
+                if (!appsData && !appsLoading) {
+                  loadApps(activeDevice.udid);
+                }
+              }}
+              className={`mac-segment-btn inline-flex items-center gap-1.5 ${
+                subTab === "apps" ? "mac-segment-btn-active" : ""
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>{t("已安装应用")}</span>
+              {appsData?.ideviceinstaller_installed && (
+                <span className="text-[11px] text-[var(--mac-text-tertiary)] tabular-nums">
+                  {appsData.apps.length}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Installed Apps tab */}
+      {activeDevice.trusted && subTab === "apps" && (
+        <section className="space-y-3">
+          {appsLoading ? (
+            <div className="mac-card p-10 flex flex-col items-center justify-center gap-2.5 text-[var(--mac-text-secondary)]">
+              <RefreshCw className="w-5 h-5 animate-spin text-[var(--mac-text-tertiary)]" />
+              <span className="text-[12.5px]">{t("正在读取应用列表…")}</span>
+            </div>
+          ) : appsData && !appsData.ideviceinstaller_installed ? (
+            <div className="mac-card p-5 border border-[var(--mac-accent)]/20">
+              <div className="flex items-start gap-3.5">
+                <div className="w-9 h-9 rounded-xl bg-[var(--mac-accent-soft)] text-[var(--mac-accent)] flex items-center justify-center shrink-0">
+                  <Download className="w-4.5 h-4.5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-[14px] font-semibold text-[var(--mac-text)]">
+                    {t("安装 ideviceinstaller 以查看应用列表")}
+                  </h3>
+                  <p className="mt-1 text-[12px] leading-relaxed text-[var(--mac-text-secondary)]">
+                    {t("安装轻量命令行工具 ideviceinstaller 后，可读取 iPhone 上已安装的用户应用名称、版本号和 Bundle ID。")}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                    {appsData.brew_available && (
+                      <button
+                        onClick={handleInstallAppsTool}
+                        disabled={appsInstalling}
+                        className="mac-btn-primary"
+                      >
+                        {appsInstalling ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>{appsInstalling ? t("正在安装…") : t("通过 Homebrew 安装")}</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleCopyCommand("brew install ideviceinstaller")}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-mono bg-[var(--mac-grouped)] hover:bg-[var(--mac-hover)] text-[var(--mac-text)] transition cursor-pointer"
+                    >
+                      <Terminal className="w-3.5 h-3.5 text-[var(--mac-text-tertiary)]" />
+                      <span>brew install ideviceinstaller</span>
+                      <Copy className="w-3.5 h-3.5 text-[var(--mac-text-tertiary)] ml-1" />
+                    </button>
+                    {appsInstallLogs.length > 0 && (
+                      <button
+                        onClick={() => setAppsLogOpen((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] text-[var(--mac-text-secondary)] hover:bg-[var(--mac-hover)] cursor-pointer"
+                      >
+                        <span>{appsLogOpen ? t("收起日志") : t("显示日志")}</span>
+                      </button>
+                    )}
+                  </div>
+                  {appsLogOpen && appsInstallLogs.length > 0 && (
+                    <div
+                      className="mt-3 rounded-lg p-3 max-h-48 overflow-y-auto font-mono text-[11px] leading-relaxed select-text"
+                      style={{ background: "var(--mac-console-bg)" }}
+                    >
+                      {appsInstallLogs.map((entry, idx) => (
+                        <div
+                          key={idx}
+                          className={entry.stream === "stderr" ? "text-amber-300" : "text-zinc-200"}
+                        >
+                          {entry.line}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="mac-card p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-3.5 h-3.5 text-[var(--mac-text-tertiary)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={appsQuery}
+                    onChange={(e) => setAppsQuery(e.target.value)}
+                    placeholder={t("搜索应用名称或 Bundle ID…")}
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg text-[12px] bg-[var(--mac-input-bg)] border border-[var(--mac-border)] text-[var(--mac-text)] placeholder:text-[var(--mac-text-tertiary)] outline-none focus:border-[var(--mac-accent)]"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="mac-segmented">
+                    <button
+                      onClick={() => setAppsSort("name")}
+                      className={`mac-segment-btn ${appsSort === "name" ? "mac-segment-btn-active" : ""}`}
+                    >
+                      {t("按名称")}
+                    </button>
+                    <button
+                      onClick={() => setAppsSort("bundle")}
+                      className={`mac-segment-btn ${appsSort === "bundle" ? "mac-segment-btn-active" : ""}`}
+                    >
+                      {t("按 Bundle ID")}
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => loadApps(activeDevice.udid)}
+                    disabled={appsLoading}
+                    className="mac-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${appsLoading ? "animate-spin" : ""}`} />
+                  </button>
+                </div>
+              </div>
+
+              {appsError && (
+                <div className="text-[12px] text-[var(--mac-red)] px-2">{appsError}</div>
+              )}
+
+              <div className="text-[11px] text-[var(--mac-text-tertiary)] px-1 tabular-nums">
+                {t("共")} {filteredApps.length} {t("个应用")}
+              </div>
+
+              {filteredApps.length === 0 ? (
+                <div className="py-10 text-center text-[12.5px] text-[var(--mac-text-secondary)]">
+                  {t("没有匹配的应用")}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[520px] overflow-y-auto pr-1">
+                  {filteredApps.map((app) => (
+                    <div
+                      key={app.bundle_id}
+                      className="mac-subcard px-3 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--mac-hover)] transition"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {appIcons[app.bundle_id] && !brokenIcons[app.bundle_id] ? (
+                          <img
+                            src={appIcons[app.bundle_id]}
+                            alt={app.name}
+                            className="w-8 h-8 rounded-[9px] object-cover shrink-0 shadow-xs border border-[var(--mac-border)]"
+                            loading="lazy"
+                            onError={() =>
+                              setBrokenIcons((prev) => ({ ...prev, [app.bundle_id]: true }))
+                            }
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-[9px] bg-[var(--mac-accent-soft)] text-[var(--mac-accent)] flex items-center justify-center text-[13px] font-semibold shrink-0">
+                            {app.name.slice(0, 1).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[12.5px] font-medium text-[var(--mac-text)] truncate">
+                              {app.name}
+                            </span>
+                            {app.version && (
+                              <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-[var(--mac-card)] text-[var(--mac-text-tertiary)] tabular-nums shrink-0">
+                                {app.version}
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            className="text-[10.5px] font-mono text-[var(--mac-text-tertiary)] truncate select-text"
+                            title={app.bundle_id}
+                          >
+                            {app.bundle_id}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          onClick={() => handleCopyBundleId(app.bundle_id)}
+                          className="p-1.5 rounded-md text-[var(--mac-text-tertiary)] hover:text-[var(--mac-text)] hover:bg-[var(--mac-card)] transition cursor-pointer"
+                          title={app.bundle_id}
+                        >
+                          {copiedBundle === app.bundle_id ? (
+                            <Check className="w-3.5 h-3.5 text-[var(--mac-green-bar)]" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          onClick={() => setUninstallTarget(app)}
+                          className="p-1.5 rounded-md text-[var(--mac-text-tertiary)] hover:text-[var(--mac-red)] hover:bg-[var(--mac-red-soft)] transition cursor-pointer"
+                          title={t("卸载")}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Core Metric Cards (visible when trusted & overview tab) */}
+      {activeDevice.trusted && subTab === "overview" && (
         <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Battery Health */}
           <div className="mac-card p-4 flex flex-col justify-between">
@@ -553,6 +938,23 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
                     : "—"}
                 </span>
               </div>
+              {activeDevice.full_charge_capacity_mah !== null &&
+                activeDevice.full_charge_capacity_mah !== activeDevice.nominal_capacity_mah && (
+                  <div className="flex justify-between">
+                    <span className="text-[var(--mac-text-secondary)]">{t("当前满充")}</span>
+                    <span className="font-medium tabular-nums text-[var(--mac-text)]">
+                      {activeDevice.full_charge_capacity_mah} mAh
+                    </span>
+                  </div>
+                )}
+              {activeDevice.avg_time_to_empty_min !== null && !isCharging && (
+                <div className="flex justify-between">
+                  <span className="text-[var(--mac-text-secondary)]">{t("预计续航")}</span>
+                  <span className="font-medium tabular-nums text-[var(--mac-text)]">
+                    {formatMinutes(activeDevice.avg_time_to_empty_min)}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -579,10 +981,16 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
                 <span className="text-[28px] font-semibold tracking-tight tabular-nums leading-none text-[var(--mac-text)]">
                   {battPct !== null ? `${battPct}%` : "—"}
                 </span>
-                {activeDevice.adapter_watts !== null && (
+                {liveInputWatts !== null ? (
                   <span className="text-[12px] font-medium text-[var(--mac-text-tertiary)] tabular-nums">
-                    · {activeDevice.adapter_watts} W
+                    · {liveInputWatts} W
                   </span>
+                ) : (
+                  activeDevice.adapter_watts !== null && (
+                    <span className="text-[12px] font-medium text-[var(--mac-text-tertiary)] tabular-nums">
+                      · {activeDevice.adapter_watts} W
+                    </span>
+                  )
                 )}
               </div>
 
@@ -595,12 +1003,46 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
             </div>
 
             <div className="mt-3.5 pt-2.5 border-t border-[var(--mac-divider)] space-y-1.5 text-[12px]">
-              <div className="flex justify-between">
-                <span className="text-[var(--mac-text-secondary)]">{t("电池温度")}</span>
-                <span className="font-medium tabular-nums text-[var(--mac-text)]">
-                  {activeDevice.battery_temp_c !== null ? `${activeDevice.battery_temp_c.toFixed(1)} °C` : "—"}
-                </span>
-              </div>
+              {liveInputWatts !== null && (
+                <div className="flex justify-between">
+                  <span className="text-[var(--mac-text-secondary)]">{t("实时输入功率")}</span>
+                  <span className="font-medium tabular-nums text-[var(--mac-text)]">
+                    {liveInputWatts} W
+                  </span>
+                </div>
+              )}
+              {batteryPowerWatts !== null && (
+                <div className="flex justify-between">
+                  <span className="text-[var(--mac-text-secondary)]">{t("电池充入功率")}</span>
+                  <span className="font-medium tabular-nums text-[var(--mac-text)]">
+                    {batteryPowerWatts} W
+                  </span>
+                </div>
+              )}
+              {systemLoadWatts !== null && (
+                <div className="flex justify-between">
+                  <span className="text-[var(--mac-text-secondary)]">{t("整机实时功耗")}</span>
+                  <span className="font-medium tabular-nums text-[var(--mac-text)]">
+                    {systemLoadWatts} W
+                  </span>
+                </div>
+              )}
+              {adapterLabel && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[var(--mac-text-secondary)] shrink-0">{t("适配器规格")}</span>
+                  <span className="font-medium tabular-nums text-[var(--mac-text)] text-right truncate" title={adapterLabel}>
+                    {adapterLabel}
+                  </span>
+                </div>
+              )}
+              {activeDevice.battery_temp_c !== null && (
+                <div className="flex justify-between">
+                  <span className="text-[var(--mac-text-secondary)]">{t("电池温度")}</span>
+                  <span className="font-medium tabular-nums text-[var(--mac-text)]">
+                    {activeDevice.battery_temp_c.toFixed(1)} °C
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-[var(--mac-text-secondary)]">{t("电池电压")}</span>
                 <span className="font-medium tabular-nums text-[var(--mac-text)]">
@@ -687,12 +1129,30 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
                   {sysBytes > 0 ? formatBytes(sysBytes) : "—"}
                 </span>
               </div>
+              {activeDevice.storage_immediate_available_bytes !== null &&
+                activeDevice.storage_immediate_available_bytes !== availBytes && (
+                  <div className="flex justify-between">
+                    <span className="text-[var(--mac-text-secondary)]">{t("立即可用")}</span>
+                    <span className="font-medium tabular-nums text-[var(--mac-text)]">
+                      {formatBytes(activeDevice.storage_immediate_available_bytes)}
+                    </span>
+                  </div>
+                )}
+              {activeDevice.storage_reserved_bytes !== null && activeDevice.storage_reserved_bytes > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-[var(--mac-text-secondary)]">{t("系统预留")}</span>
+                  <span className="font-medium tabular-nums text-[var(--mac-text)]">
+                    {formatBytes(activeDevice.storage_reserved_bytes)}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </section>
       )}
 
       {/* Detail Grids */}
+      {subTab === "overview" && (
       <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {hasSystemDetails && (
           <div className="mac-card p-4">
@@ -706,6 +1166,20 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
               <DetailRow label={t("iOS 版本")} value={activeDevice.ios_version} />
               <DetailRow label={t("构建版本")} value={activeDevice.build_version} mono />
               <DetailRow label={t("硬件型号")} value={activeDevice.hardware_model} mono />
+              <DetailRow label={t("芯片平台")} value={activeDevice.hardware_platform} mono />
+              <DetailRow label={t("CPU 架构")} value={activeDevice.cpu_architecture} mono />
+              <DetailRow label={t("基带版本")} value={activeDevice.baseband_version} mono />
+              <DetailRow label={t("运营商 / SIM")} value={carrierSim} />
+              <DetailRow
+                label={t("锁屏密码")}
+                value={
+                  activeDevice.password_protected === null
+                    ? null
+                    : activeDevice.password_protected
+                    ? t("已开启")
+                    : t("未开启")
+                }
+              />
               <DetailRow label={t("型号与地区")} value={modelRegion} mono />
               <DetailRow label={t("激活状态")} value={activeDevice.activation_state} />
             </div>
@@ -748,6 +1222,71 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
           </div>
         )}
       </section>
+      )}
+
+      {uninstallTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs px-4"
+          onClick={() => {
+            if (!uninstalling) setUninstallTarget(null);
+          }}
+        >
+          <div
+            className="mac-card p-5 max-w-sm w-full space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              {appIcons[uninstallTarget.bundle_id] && !brokenIcons[uninstallTarget.bundle_id] ? (
+                <img
+                  src={appIcons[uninstallTarget.bundle_id]}
+                  alt={uninstallTarget.name}
+                  className="w-10 h-10 rounded-[10px] object-cover shrink-0 border border-[var(--mac-border)]"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-[10px] bg-[var(--mac-red-soft)] text-[var(--mac-red)] flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <h3 className="text-[14px] font-semibold text-[var(--mac-text)]">
+                  {t("确定卸载此应用吗？")}
+                </h3>
+                <p className="mt-1 text-[12px] font-medium text-[var(--mac-text)] truncate">
+                  {uninstallTarget.name}
+                  {uninstallTarget.version ? ` (${uninstallTarget.version})` : ""}
+                </p>
+                <p className="mt-0.5 text-[11px] font-mono text-[var(--mac-text-tertiary)] truncate">
+                  {uninstallTarget.bundle_id}
+                </p>
+              </div>
+            </div>
+            <p className="text-[12px] leading-relaxed text-[var(--mac-text-secondary)]">
+              {t("卸载将删除该应用及其在 iPhone 上的本地数据，操作不可恢复。")}
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                onClick={() => setUninstallTarget(null)}
+                disabled={uninstalling}
+                className="mac-btn-secondary px-3 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer disabled:opacity-50"
+              >
+                {t("取消")}
+              </button>
+              <button
+                onClick={handleConfirmUninstall}
+                disabled={uninstalling}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[var(--mac-red-bar)] hover:opacity-90 text-white transition cursor-pointer disabled:opacity-50"
+              >
+                {uninstalling ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>{uninstalling ? t("正在卸载…") : t("确认卸载")}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-5 right-6 px-3.5 py-2 rounded-lg text-[12px] font-medium bg-[var(--mac-console-bg)] text-white shadow-lg">

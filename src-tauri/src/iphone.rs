@@ -39,15 +39,34 @@ pub struct IphoneDevice {
     pub design_capacity_mah: Option<u32>,
     pub nominal_capacity_mah: Option<u32>,
     pub raw_max_capacity_mah: Option<u32>,
+    pub full_charge_capacity_mah: Option<u32>,
     pub health_percent: Option<f64>,
     pub battery_temp_c: Option<f64>,
     pub battery_voltage_mv: Option<u32>,
     pub instant_amperage_ma: Option<i32>,
+    pub avg_time_to_empty_min: Option<u32>,
     pub adapter_watts: Option<u32>,
+    pub adapter_description: Option<String>,
+    pub adapter_voltage_mv: Option<u32>,
+    pub adapter_current_ma: Option<u32>,
+    pub adapter_is_wireless: Option<bool>,
+    pub system_power_in_mw: Option<i32>,
+    pub battery_power_mw: Option<i32>,
+    pub system_load_mw: Option<i32>,
+    pub system_voltage_in_mv: Option<u32>,
+    pub system_current_in_ma: Option<i32>,
     pub storage_total_bytes: Option<u64>,
     pub storage_available_bytes: Option<u64>,
+    pub storage_immediate_available_bytes: Option<u64>,
+    pub storage_reserved_bytes: Option<u64>,
     pub storage_data_capacity_bytes: Option<u64>,
     pub storage_system_bytes: Option<u64>,
+    pub cpu_architecture: Option<String>,
+    pub hardware_platform: Option<String>,
+    pub baseband_version: Option<String>,
+    pub sim_status: Option<String>,
+    pub carrier_name: Option<String>,
+    pub password_protected: Option<bool>,
     pub wifi_mac: Option<String>,
     pub bluetooth_mac: Option<String>,
     pub timezone: Option<String>,
@@ -71,6 +90,20 @@ pub struct IphoneInstallLogEvent {
     pub success: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IphoneApp {
+    pub bundle_id: String,
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IphoneAppsResponse {
+    pub ideviceinstaller_installed: bool,
+    pub brew_available: bool,
+    pub apps: Vec<IphoneApp>,
+}
+
 struct CachedSnapshot {
     snapshot: IphoneSnapshot,
     fetched_at: Instant,
@@ -79,6 +112,7 @@ struct CachedSnapshot {
 pub struct IphoneState {
     cache: Mutex<Option<CachedSnapshot>>,
     installing: Mutex<bool>,
+    icon_cache: Mutex<HashMap<String, Option<String>>>,
 }
 
 impl IphoneState {
@@ -86,6 +120,7 @@ impl IphoneState {
         Self {
             cache: Mutex::new(None),
             installing: Mutex::new(false),
+            icon_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -507,10 +542,21 @@ struct BatteryDiagnostics {
     design_capacity_mah: Option<u32>,
     nominal_capacity_mah: Option<u32>,
     raw_max_capacity_mah: Option<u32>,
+    full_charge_capacity_mah: Option<u32>,
     temp_c: Option<f64>,
     voltage_mv: Option<u32>,
     instant_amperage_ma: Option<i32>,
+    avg_time_to_empty_min: Option<u32>,
     adapter_watts: Option<u32>,
+    adapter_description: Option<String>,
+    adapter_voltage_mv: Option<u32>,
+    adapter_current_ma: Option<u32>,
+    adapter_is_wireless: Option<bool>,
+    system_power_in_mw: Option<i32>,
+    battery_power_mw: Option<i32>,
+    system_load_mw: Option<i32>,
+    system_voltage_in_mv: Option<u32>,
+    system_current_in_ma: Option<i32>,
     current_capacity: Option<u8>,
     is_charging: Option<bool>,
     external_connected: Option<bool>,
@@ -565,7 +611,11 @@ fn parse_battery_plist_xml(xml: &str) -> BatteryDiagnostics {
         };
 
         // Top-level AppleSmartBattery entries (or inside single outer wrapper dict)
-        if depth <= 2 && parent_dict != "AdapterDetails" && parent_dict != "BatteryData" {
+        if depth <= 2
+            && parent_dict != "AdapterDetails"
+            && parent_dict != "BatteryData"
+            && parent_dict != "PowerTelemetryData"
+        {
             match key.as_str() {
                 "CycleCount" => {
                     if let Some(v) = int_val.filter(|&v| v >= 0 && v < 100_000) {
@@ -587,6 +637,11 @@ fn parse_battery_plist_xml(xml: &str) -> BatteryDiagnostics {
                         diag.raw_max_capacity_mah = Some(v as u32);
                     }
                 }
+                "FullChargeCapacity" => {
+                    if let Some(v) = int_val.filter(|&v| v > 100 && v < 50_000) {
+                        diag.full_charge_capacity_mah = Some(v as u32);
+                    }
+                }
                 "Temperature" => {
                     // AppleSmartBattery reports temperature in centi-Celsius (e.g., 2890 = 28.90°C)
                     if let Some(v) = int_val.filter(|&v| v > -2000 && v < 10000) {
@@ -603,6 +658,11 @@ fn parse_battery_plist_xml(xml: &str) -> BatteryDiagnostics {
                         if let Some(v) = int_val.filter(|&v| v.abs() < 30_000) {
                             diag.instant_amperage_ma = Some(v as i32);
                         }
+                    }
+                }
+                "AvgTimeToEmpty" => {
+                    if let Some(v) = int_val.filter(|&v| v > 0 && v < 60_000) {
+                        diag.avg_time_to_empty_min = Some(v as u32);
                     }
                 }
                 "CurrentCapacity" => {
@@ -624,9 +684,66 @@ fn parse_battery_plist_xml(xml: &str) -> BatteryDiagnostics {
             }
         }
 
-        if parent_dict == "AdapterDetails" && key == "Watts" {
-            if let Some(v) = int_val.filter(|&v| v > 0 && v < 500) {
-                diag.adapter_watts = Some(v as u32);
+        if parent_dict == "AdapterDetails" {
+            match key.as_str() {
+                "Watts" => {
+                    if let Some(v) = int_val.filter(|&v| v > 0 && v < 500) {
+                        diag.adapter_watts = Some(v as u32);
+                    }
+                }
+                "Description" => {
+                    if let Some(s) = extract_xml_tag_value(line, "string") {
+                        if !s.is_empty() {
+                            diag.adapter_description = Some(s.to_string());
+                        }
+                    }
+                }
+                "AdapterVoltage" => {
+                    if let Some(v) = int_val.filter(|&v| v > 0 && v < 100_000) {
+                        diag.adapter_voltage_mv = Some(v as u32);
+                    }
+                }
+                "Current" => {
+                    if let Some(v) = int_val.filter(|&v| v > 0 && v < 30_000) {
+                        diag.adapter_current_ma = Some(v as u32);
+                    }
+                }
+                "IsWireless" => {
+                    if let Some(b) = bool_val {
+                        diag.adapter_is_wireless = Some(b);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if parent_dict == "PowerTelemetryData" {
+            match key.as_str() {
+                "SystemPowerIn" => {
+                    if let Some(v) = int_val.filter(|&v| v.abs() < 300_000) {
+                        diag.system_power_in_mw = Some(v as i32);
+                    }
+                }
+                "BatteryPower" => {
+                    if let Some(v) = int_val.filter(|&v| v.abs() < 300_000) {
+                        diag.battery_power_mw = Some(v as i32);
+                    }
+                }
+                "SystemLoad" => {
+                    if let Some(v) = int_val.filter(|&v| v.abs() < 300_000) {
+                        diag.system_load_mw = Some(v as i32);
+                    }
+                }
+                "SystemVoltageIn" => {
+                    if let Some(v) = int_val.filter(|&v| v > 0 && v < 100_000) {
+                        diag.system_voltage_in_mv = Some(v as u32);
+                    }
+                }
+                "SystemCurrentIn" => {
+                    if let Some(v) = int_val.filter(|&v| v.abs() < 30_000) {
+                        diag.system_current_in_ma = Some(v as i32);
+                    }
+                }
+                _ => {}
             }
         }
         if parent_dict == "BatteryData" {
@@ -644,6 +761,16 @@ fn parse_battery_plist_xml(xml: &str) -> BatteryDiagnostics {
                 "NominalChargeCapacity" if diag.nominal_capacity_mah.is_none() => {
                     if let Some(v) = int_val.filter(|&v| v > 100 && v < 50_000) {
                         diag.nominal_capacity_mah = Some(v as u32);
+                    }
+                }
+                "FullChargeCapacity" if diag.full_charge_capacity_mah.is_none() => {
+                    if let Some(v) = int_val.filter(|&v| v > 100 && v < 50_000) {
+                        diag.full_charge_capacity_mah = Some(v as u32);
+                    }
+                }
+                "AppleRawMaxCapacity" if diag.raw_max_capacity_mah.is_none() => {
+                    if let Some(v) = int_val.filter(|&v| v > 100 && v < 50_000) {
+                        diag.raw_max_capacity_mah = Some(v as u32);
                     }
                 }
                 _ => {}
@@ -677,6 +804,26 @@ fn format_trust_error(raw: &str) -> String {
     } else {
         raw.trim().to_string()
     }
+}
+
+fn parse_carrier_name(info_text: &str) -> Option<String> {
+    for line in info_text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("0: CFBundleIdentifier:") {
+            let bundle = rest.trim();
+            let mapped = match bundle {
+                "com.apple.CMCC_cn" => "中国移动",
+                "com.apple.Unicom_cn" => "中国联通",
+                "com.apple.ChinaTelecom_cn" => "中国电信",
+                "com.apple.CBN_cn" => "中国广电",
+                _ => bundle.strip_prefix("com.apple.").unwrap_or(bundle),
+            };
+            if !mapped.is_empty() {
+                return Some(mapped.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn enrich_device_with_libimobiledevice(
@@ -720,6 +867,16 @@ fn enrich_device_with_libimobiledevice(
         device.serial_number = info.get("SerialNumber").cloned();
     }
     device.activation_state = info.get("ActivationState").cloned();
+    device.cpu_architecture = info.get("CPUArchitecture").cloned();
+    device.hardware_platform = info.get("HardwarePlatform").cloned();
+    device.baseband_version = info.get("BasebandVersion").cloned();
+    device.sim_status = info.get("SIMStatus").map(|s| {
+        s.strip_prefix("kCTSIMSupportSIMStatus")
+            .unwrap_or(s)
+            .to_string()
+    });
+    device.carrier_name = parse_carrier_name(&info_text);
+    device.password_protected = parse_bool(info.get("PasswordProtected"));
     device.wifi_mac = info.get("WiFiAddress").cloned();
     device.bluetooth_mac = info.get("BluetoothAddress").cloned();
     device.timezone = info.get("TimeZone").cloned();
@@ -755,10 +912,18 @@ fn enrich_device_with_libimobiledevice(
             .get("TotalDataAvailable")
             .or_else(|| disk.get("AmountDataAvailable"))
             .and_then(|s| s.parse::<u64>().ok());
+        let immediate_available = disk
+            .get("AmountDataAvailable")
+            .and_then(|s| s.parse::<u64>().ok());
+        let reserved = disk
+            .get("AmountDataReserved")
+            .and_then(|s| s.parse::<u64>().ok());
 
         device.storage_total_bytes = total;
         device.storage_data_capacity_bytes = data_cap;
         device.storage_available_bytes = available;
+        device.storage_immediate_available_bytes = immediate_available;
+        device.storage_reserved_bytes = reserved;
         if let (Some(t), Some(dc)) = (total, data_cap) {
             if t >= dc {
                 device.storage_system_bytes = Some(t - dc);
@@ -777,10 +942,21 @@ fn enrich_device_with_libimobiledevice(
             device.design_capacity_mah = diag.design_capacity_mah;
             device.nominal_capacity_mah = diag.nominal_capacity_mah;
             device.raw_max_capacity_mah = diag.raw_max_capacity_mah;
+            device.full_charge_capacity_mah = diag.full_charge_capacity_mah;
             device.battery_temp_c = diag.temp_c;
             device.battery_voltage_mv = diag.voltage_mv;
             device.instant_amperage_ma = diag.instant_amperage_ma;
+            device.avg_time_to_empty_min = diag.avg_time_to_empty_min;
             device.adapter_watts = diag.adapter_watts;
+            device.adapter_description = diag.adapter_description;
+            device.adapter_voltage_mv = diag.adapter_voltage_mv;
+            device.adapter_current_ma = diag.adapter_current_ma;
+            device.adapter_is_wireless = diag.adapter_is_wireless;
+            device.system_power_in_mw = diag.system_power_in_mw;
+            device.battery_power_mw = diag.battery_power_mw;
+            device.system_load_mw = diag.system_load_mw;
+            device.system_voltage_in_mv = diag.system_voltage_in_mv;
+            device.system_current_in_ma = diag.system_current_in_ma;
             if device.battery_percent.is_none() {
                 device.battery_percent = diag.current_capacity;
             }
@@ -947,13 +1123,224 @@ pub async fn get_iphone_status(
     Ok(snap)
 }
 
+fn parse_csv_fields(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                if in_quotes && chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                } else {
+                    in_quotes = !in_quotes;
+                }
+            }
+            ',' if !in_quotes => {
+                fields.push(current.trim().to_string());
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    fields.push(current.trim().to_string());
+    fields
+}
+
+fn parse_ideviceinstaller_csv(text: &str) -> Vec<IphoneApp> {
+    let mut apps = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("CFBundleIdentifier,") {
+            continue;
+        }
+        let fields = parse_csv_fields(trimmed);
+        if fields.len() >= 3 && !fields[0].is_empty() {
+            apps.push(IphoneApp {
+                bundle_id: fields[0].clone(),
+                version: fields[1].clone(),
+                name: if fields[2].is_empty() {
+                    fields[0].clone()
+                } else {
+                    fields[2].clone()
+                },
+            });
+        }
+    }
+    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    apps
+}
+
 #[tauri::command]
-pub async fn install_libimobiledevice(
+pub async fn get_iphone_apps(udid: String) -> Result<IphoneAppsResponse, String> {
+    let brew_available = env_path::resolve_binary("brew", &[]).is_some();
+    let Some(bin) = env_path::resolve_binary("ideviceinstaller", &[]) else {
+        return Ok(IphoneAppsResponse {
+            ideviceinstaller_installed: false,
+            brew_available,
+            apps: Vec::new(),
+        });
+    };
+
+    let udid_clone = udid.clone();
+    let apps = tokio::task::spawn_blocking(move || {
+        let output = run_cli_text(&bin, &["-u", &udid_clone, "list", "--user"])?;
+        Ok::<Vec<IphoneApp>, String>(parse_ideviceinstaller_csv(&output))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    Ok(IphoneAppsResponse {
+        ideviceinstaller_installed: true,
+        brew_available,
+        apps,
+    })
+}
+
+fn fetch_itunes_icons_batch(bundle_ids: &[String], country: &str) -> HashMap<String, String> {
+    let mut found = HashMap::new();
+    if bundle_ids.is_empty() {
+        return found;
+    }
+    let joined = bundle_ids.join(",");
+    let url = format!(
+        "https://itunes.apple.com/lookup?country={}&bundleId={}",
+        country, joined
+    );
+    let Ok(out) = std::process::Command::new("/usr/bin/curl")
+        .args(["-sS", "--max-time", "6", &url])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return found;
+    };
+    if !out.status.success() {
+        return found;
+    }
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+        return found;
+    };
+    if let Some(results) = json.get("results").and_then(|v| v.as_array()) {
+        for item in results {
+            let bid = item.get("bundleId").and_then(|v| v.as_str());
+            let icon = item
+                .get("artworkUrl100")
+                .or_else(|| item.get("artworkUrl60"))
+                .and_then(|v| v.as_str());
+            if let (Some(bid), Some(icon)) = (bid, icon) {
+                if icon.starts_with("https://") {
+                    found.insert(bid.to_string(), icon.to_string());
+                }
+            }
+        }
+    }
+    found
+}
+
+#[tauri::command]
+pub async fn get_iphone_app_icons(
+    state: tauri::State<'_, Arc<IphoneState>>,
+    bundle_ids: Vec<String>,
+) -> Result<HashMap<String, String>, String> {
+    let mut result = HashMap::new();
+    let mut missing = Vec::new();
+
+    if let Ok(cache) = state.icon_cache.lock() {
+        for bid in bundle_ids {
+            if bid.is_empty() || bid.len() > 200 {
+                continue;
+            }
+            match cache.get(&bid) {
+                Some(Some(url)) => {
+                    result.insert(bid, url.clone());
+                }
+                Some(None) => {}
+                None => missing.push(bid),
+            }
+        }
+    }
+
+    if missing.is_empty() {
+        return Ok(result);
+    }
+
+    let missing_clone = missing.clone();
+    let fetched = tokio::task::spawn_blocking(move || {
+        let mut map = HashMap::new();
+        for chunk in missing_clone.chunks(25) {
+            let cn = fetch_itunes_icons_batch(chunk, "cn");
+            map.extend(cn);
+            let still_missing: Vec<String> = chunk
+                .iter()
+                .filter(|id| !map.contains_key(*id))
+                .cloned()
+                .collect();
+            if !still_missing.is_empty() {
+                let us = fetch_itunes_icons_batch(&still_missing, "us");
+                map.extend(us);
+            }
+        }
+        map
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Ok(mut cache) = state.icon_cache.lock() {
+        for bid in missing {
+            if let Some(url) = fetched.get(&bid) {
+                cache.insert(bid.clone(), Some(url.clone()));
+                result.insert(bid, url.clone());
+            } else {
+                cache.insert(bid, None);
+            }
+        }
+    }
+
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn uninstall_iphone_app(udid: String, bundle_id: String) -> Result<(), String> {
+    let trimmed_bid = bundle_id.trim().to_string();
+    if trimmed_bid.is_empty()
+        || !trimmed_bid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+    {
+        return Err(tr("无效的 Bundle ID", "Invalid Bundle ID").to_string());
+    }
+    let Some(bin) = env_path::resolve_binary("ideviceinstaller", &[]) else {
+        return Err(tr("未检测到 ideviceinstaller", "ideviceinstaller not found").to_string());
+    };
+
+    tokio::task::spawn_blocking(move || {
+        run_cli_text(&bin, &["-u", &udid, "uninstall", &trimmed_bid]).map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn install_ideviceinstaller(
     app: AppHandle,
     state: tauri::State<'_, Arc<IphoneState>>,
 ) -> Result<(), String> {
+    install_brew_formula(app, Arc::clone(state.inner()), "ideviceinstaller").await
+}
+
+async fn install_brew_formula(
+    app: AppHandle,
+    state_arc: Arc<IphoneState>,
+    formula: &'static str,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+
     {
-        let mut installing = state.installing.lock().map_err(|e| e.to_string())?;
+        let mut installing = state_arc.installing.lock().map_err(|e| e.to_string())?;
         if *installing {
             return Err(tr("正在安装中，请稍候", "Installation already in progress").to_string());
         }
@@ -961,18 +1348,23 @@ pub async fn install_libimobiledevice(
     }
 
     let Some(brew_bin) = env_path::resolve_binary("brew", &[]) else {
-        if let Ok(mut installing) = state.installing.lock() {
+        if let Ok(mut installing) = state_arc.installing.lock() {
             *installing = false;
         }
         return Err(tr("未检测到 Homebrew，请先安装 Homebrew", "Homebrew not found").to_string());
     };
 
-    let state_arc = Arc::clone(state.inner());
+    let event_name = if formula == "ideviceinstaller" {
+        "iphone://apps-install-log"
+    } else {
+        "iphone://install-log"
+    };
+
     tauri::async_runtime::spawn(async move {
         let _ = app.emit(
-            "iphone://install-log",
+            event_name,
             IphoneInstallLogEvent {
-                line: "$ brew install libimobiledevice".to_string(),
+                line: format!("$ brew install {}", formula),
                 stream: "stdout".to_string(),
                 done: false,
                 success: false,
@@ -980,13 +1372,20 @@ pub async fn install_libimobiledevice(
         );
 
         let mut cmd = env_path::command_with_env(&brew_bin);
-        cmd.args(["install", "libimobiledevice"])
+        cmd.args(["install", formula])
+            .env("HOMEBREW_NO_AUTO_UPDATE", "1")
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
         let mut success = false;
         match cmd.spawn() {
             Ok(mut child) => {
+                // Auto-confirm interactive `[y/n]` prompt if enabled in user's Homebrew config
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(b"y\n").await;
+                    let _ = stdin.flush().await;
+                }
                 let stdout = child.stdout.take();
                 let stderr = child.stderr.take();
 
@@ -996,7 +1395,7 @@ pub async fn install_libimobiledevice(
                         let mut lines = BufReader::new(out).lines();
                         while let Ok(Some(line)) = lines.next_line().await {
                             let _ = app_out.emit(
-                                "iphone://install-log",
+                                event_name,
                                 IphoneInstallLogEvent {
                                     line,
                                     stream: "stdout".to_string(),
@@ -1014,7 +1413,7 @@ pub async fn install_libimobiledevice(
                         let mut lines = BufReader::new(err).lines();
                         while let Ok(Some(line)) = lines.next_line().await {
                             let _ = app_err.emit(
-                                "iphone://install-log",
+                                event_name,
                                 IphoneInstallLogEvent {
                                     line,
                                     stream: "stderr".to_string(),
@@ -1033,7 +1432,7 @@ pub async fn install_libimobiledevice(
             }
             Err(e) => {
                 let _ = app.emit(
-                    "iphone://install-log",
+                    event_name,
                     IphoneInstallLogEvent {
                         line: e.to_string(),
                         stream: "stderr".to_string(),
@@ -1050,12 +1449,16 @@ pub async fn install_libimobiledevice(
         state_arc.invalidate();
 
         let _ = app.emit(
-            "iphone://install-log",
+            event_name,
             IphoneInstallLogEvent {
                 line: if success {
-                    tr("安装完成，正在重新读取设备信息…", "Installed successfully. Refreshing device info…").to_string()
+                    tr("安装完成，正在刷新…", "Installed successfully. Refreshing…").to_string()
                 } else {
-                    tr("安装失败，请检查上方日志或手动执行 brew install libimobiledevice", "Installation failed. Check the log above or run brew install libimobiledevice manually.").to_string()
+                    format!(
+                        "{} brew install {}",
+                        tr("安装失败，请检查上方日志或手动执行", "Installation failed. Check the log above or run"),
+                        formula
+                    )
                 },
                 stream: if success { "stdout" } else { "stderr" }.to_string(),
                 done: true,
@@ -1063,13 +1466,23 @@ pub async fn install_libimobiledevice(
             },
         );
 
-        if let Ok(snap) = tokio::task::spawn_blocking(collect_iphone_snapshot_blocking).await {
-            state_arc.set_cached(snap.clone());
-            let _ = app.emit("iphone://status", &snap);
+        if formula == "libimobiledevice" {
+            if let Ok(snap) = tokio::task::spawn_blocking(collect_iphone_snapshot_blocking).await {
+                state_arc.set_cached(snap.clone());
+                let _ = app.emit("iphone://status", &snap);
+            }
         }
     });
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn install_libimobiledevice(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<IphoneState>>,
+) -> Result<(), String> {
+    install_brew_formula(app, Arc::clone(state.inner()), "libimobiledevice").await
 }
 
 /// Polls USB iPhone presence while the app runs and emits `iphone://status` on change
@@ -1237,5 +1650,82 @@ mod tests {
         assert_eq!(devices[0].manufacturer.as_deref(), Some("Apple Inc."));
         assert_eq!(devices[0].speed.as_deref(), Some("480 Mb/s"));
         assert_eq!(devices[0].power_ma, Some(2400));
+    }
+
+    #[test]
+    fn parses_power_telemetry_and_nested_battery_data() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>IORegistry</key>
+    <dict>
+        <key>AdapterDetails</key>
+        <dict>
+            <key>Description</key>
+            <string>pd charger</string>
+            <key>AdapterVoltage</key>
+            <integer>5000</integer>
+            <key>Current</key>
+            <integer>3000</integer>
+            <key>IsWireless</key>
+            <false/>
+            <key>Watts</key>
+            <integer>15</integer>
+        </dict>
+        <key>BatteryData</key>
+        <dict>
+            <key>DesignCapacity</key>
+            <integer>3544</integer>
+            <key>NominalChargeCapacity</key>
+            <integer>3153</integer>
+            <key>FullChargeCapacity</key>
+            <integer>3221</integer>
+        </dict>
+        <key>PowerTelemetryData</key>
+        <dict>
+            <key>SystemPowerIn</key>
+            <integer>6208</integer>
+            <key>BatteryPower</key>
+            <integer>5474</integer>
+            <key>SystemLoad</key>
+            <integer>734</integer>
+            <key>SystemVoltageIn</key>
+            <integer>4768</integer>
+            <key>SystemCurrentIn</key>
+            <integer>1302</integer>
+        </dict>
+    </dict>
+</dict>
+</plist>"#;
+        let diag = parse_battery_plist_xml(xml);
+        assert_eq!(diag.design_capacity_mah, Some(3544));
+        assert_eq!(diag.nominal_capacity_mah, Some(3153));
+        assert_eq!(diag.full_charge_capacity_mah, Some(3221));
+        assert_eq!(diag.adapter_description.as_deref(), Some("pd charger"));
+        assert_eq!(diag.adapter_watts, Some(15));
+        assert_eq!(diag.adapter_voltage_mv, Some(5000));
+        assert_eq!(diag.adapter_current_ma, Some(3000));
+        assert_eq!(diag.adapter_is_wireless, Some(false));
+        assert_eq!(diag.system_power_in_mw, Some(6208));
+        assert_eq!(diag.battery_power_mw, Some(5474));
+        assert_eq!(diag.system_load_mw, Some(734));
+        assert_eq!(diag.system_voltage_in_mv, Some(4768));
+        assert_eq!(diag.system_current_in_ma, Some(1302));
+        assert_eq!(parse_carrier_name(" 0: CFBundleIdentifier: com.apple.CMCC_cn\n"), Some("中国移动".to_string()));
+    }
+
+    #[test]
+    fn parses_ideviceinstaller_csv() {
+        let csv = r#"CFBundleIdentifier, CFBundleShortVersionString, CFBundleDisplayName
+com.tencent.xin, "8.0.81", "微信"
+com.google.photos, "8.4.0", "Google 相册"
+com.atebits.Tweetie2, "12.55", "X"
+"#;
+        let apps = parse_ideviceinstaller_csv(csv);
+        assert_eq!(apps.len(), 3);
+        assert_eq!(apps[0].name, "Google 相册");
+        assert_eq!(apps[0].version, "8.4.0");
+        assert_eq!(apps[0].bundle_id, "com.google.photos");
+        assert_eq!(apps[2].name, "微信");
     }
 }

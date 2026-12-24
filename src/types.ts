@@ -536,15 +536,34 @@ export interface IphoneDevice {
   design_capacity_mah: number | null;
   nominal_capacity_mah: number | null;
   raw_max_capacity_mah: number | null;
+  full_charge_capacity_mah: number | null;
   health_percent: number | null;
   battery_temp_c: number | null;
   battery_voltage_mv: number | null;
   instant_amperage_ma: number | null;
+  avg_time_to_empty_min: number | null;
   adapter_watts: number | null;
+  adapter_description: string | null;
+  adapter_voltage_mv: number | null;
+  adapter_current_ma: number | null;
+  adapter_is_wireless: boolean | null;
+  system_power_in_mw: number | null;
+  battery_power_mw: number | null;
+  system_load_mw: number | null;
+  system_voltage_in_mv: number | null;
+  system_current_in_ma: number | null;
   storage_total_bytes: number | null;
   storage_available_bytes: number | null;
+  storage_immediate_available_bytes: number | null;
+  storage_reserved_bytes: number | null;
   storage_data_capacity_bytes: number | null;
   storage_system_bytes: number | null;
+  cpu_architecture: string | null;
+  hardware_platform: string | null;
+  baseband_version: string | null;
+  sim_status: string | null;
+  carrier_name: string | null;
+  password_protected: boolean | null;
   wifi_mac: string | null;
   bluetooth_mac: string | null;
   timezone: string | null;
@@ -564,4 +583,16 @@ export interface IphoneInstallLogEvent {
   stream: "stdout" | "stderr" | string;
   done: boolean;
   success: boolean;
+}
+
+export interface IphoneApp {
+  bundle_id: string;
+  name: string;
+  version: string;
+}
+
+export interface IphoneAppsResponse {
+  ideviceinstaller_installed: boolean;
+  brew_available: boolean;
+  apps: IphoneApp[];
 }
