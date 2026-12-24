@@ -1,6 +1,7 @@
 mod ai_usage;
 mod autostart;
 mod brew;
+mod disk_analyzer;
 mod disk_bench;
 mod docker;
 mod env_path;
@@ -161,6 +162,7 @@ pub fn run() {
     let brew_state = BrewState::new();
     let docker_state = DockerState::new();
     let process_state = processes::ProcessMonitorState::new();
+    let disk_analyzer_state = Arc::new(disk_analyzer::DiskAnalyzerState::new());
 
     let metrics_for_loop = Arc::clone(&metrics_state);
 
@@ -169,6 +171,7 @@ pub fn run() {
         .manage(brew_state)
         .manage(docker_state)
         .manage(process_state)
+        .manage(disk_analyzer_state)
         .invoke_handler(tauri::generate_handler![
             open_main_window,
             open_settings_window,
@@ -196,6 +199,13 @@ pub fn run() {
             speedtest::cancel_speed_test,
             speedtest::get_speed_test_history,
             disk_bench::start_disk_bench,
+            disk_analyzer::get_disk_analyzer_presets,
+            disk_analyzer::start_disk_scan,
+            disk_analyzer::cancel_disk_scan,
+            disk_analyzer::get_disk_analyzer_children,
+            disk_analyzer::pick_disk_analyzer_folder,
+            disk_analyzer::reveal_in_finder,
+            disk_analyzer::move_paths_to_trash,
             brew::get_brew_overview,
             brew::search_brew,
             brew::control_brew_service,

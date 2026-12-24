@@ -436,3 +436,69 @@ export interface AiTokenAnalytics {
   project_leaderboard: ProjectUsageItem[];
   recent_sessions: SessionUsageItem[];
 }
+
+export interface DiskPreset {
+  id: string;
+  path: string;
+  label_zh: string;
+  label_en: string;
+}
+
+export interface DiskEntry {
+  name: string;
+  path: string;
+  size_bytes: number;
+  is_dir: boolean;
+  file_count: number;
+  dir_count: number;
+  modified_ms: number;
+  dev_tag: string | null;
+  is_protected: boolean;
+}
+
+export interface DiskScanSummary {
+  scan_id: number;
+  root_path: string;
+  total_bytes: number;
+  file_count: number;
+  dir_count: number;
+  skipped_count: number;
+  duration_ms: number;
+  volume_total_bytes: number;
+  volume_available_bytes: number;
+  cancelled: boolean;
+}
+
+export interface DiskChildrenResponse {
+  summary: DiskScanSummary;
+  current_path: string;
+  current_size_bytes: number;
+  current_file_count: number;
+  current_dir_count: number;
+  parent_path: string | null;
+  entries: DiskEntry[];
+}
+
+export interface DiskScanProgress {
+  scan_id: number;
+  phase: "scanning" | "done" | "cancelled" | "error" | string;
+  root_path: string;
+  scanned_files: number;
+  scanned_dirs: number;
+  scanned_bytes: number;
+  skipped_count: number;
+  current_path: string;
+  duration_ms: number;
+  error: string | null;
+}
+
+export interface TrashFailure {
+  path: string;
+  error: string;
+}
+
+export interface TrashResult {
+  moved_paths: string[];
+  freed_bytes: number;
+  failed: TrashFailure[];
+}
