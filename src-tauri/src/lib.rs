@@ -200,6 +200,7 @@ pub fn run() {
             speedtest::get_speed_test_history,
             disk_bench::start_disk_bench,
             disk_analyzer::get_disk_analyzer_presets,
+            disk_analyzer::get_disk_analyzer_state,
             disk_analyzer::start_disk_scan,
             disk_analyzer::cancel_disk_scan,
             disk_analyzer::get_disk_analyzer_children,

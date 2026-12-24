@@ -502,3 +502,9 @@ export interface TrashResult {
   freed_bytes: number;
   failed: TrashFailure[];
 }
+
+export interface DiskAnalyzerSnapshot {
+  scanning: boolean;
+  active_root: string | null;
+  cached: DiskChildrenResponse | null;
+}

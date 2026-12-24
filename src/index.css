@@ -258,3 +258,21 @@
   background: var(--mac-scroll-thumb);
   border-radius: 999px;
 }
+
+@keyframes mac-indeterminate-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.mac-indeterminate-bar {
+  width: 30%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--mac-accent);
+  animation: mac-indeterminate-slide 1.35s ease-in-out infinite;
+  will-change: transform;
+}

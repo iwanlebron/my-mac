@@ -87,6 +87,13 @@ pub struct TrashResult {
     pub failed: Vec<TrashFailure>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskAnalyzerSnapshot {
+    pub scanning: bool,
+    pub active_root: Option<String>,
+    pub cached: Option<DiskChildrenResponse>,
+}
+
 #[derive(Debug, Clone)]
 struct ScanCache {
     summary: DiskScanSummary,
@@ -107,7 +114,7 @@ struct SharedCounters {
 
 pub struct DiskAnalyzerState {
     next_scan_id: AtomicU64,
-    active_cancel: Mutex<Option<(u64, Arc<AtomicBool>)>>,
+    active_cancel: Mutex<Option<(u64, String, Arc<AtomicBool>)>>,
     cache: Mutex<Option<ScanCache>>,
 }
 
@@ -722,10 +729,10 @@ pub async fn start_disk_scan(
 
     // Cancel any previous active scan.
     if let Ok(mut guard) = state.active_cancel.lock() {
-        if let Some((_, prev_cancel)) = guard.take() {
+        if let Some((_, _, prev_cancel)) = guard.take() {
             prev_cancel.store(true, Ordering::Relaxed);
         }
-        *guard = Some((scan_id, Arc::clone(&cancel)));
+        *guard = Some((scan_id, root_norm.clone(), Arc::clone(&cancel)));
     }
 
     let app_clone = app.clone();
@@ -773,28 +780,37 @@ pub async fn start_disk_scan(
         match scan_res {
             Ok(cache) => {
                 let is_cancelled = cache.summary.cancelled;
+                let summary_file_count = cache.summary.file_count;
+                let summary_dir_count = cache.summary.dir_count;
+                let summary_total_bytes = cache.summary.total_bytes;
+                let summary_skipped_count = cache.summary.skipped_count;
                 let phase = if is_cancelled { "cancelled" } else { "done" };
+                let resp = if !is_cancelled {
+                    let r = build_children_response(&cache, &root_for_thread)?;
+                    if let Ok(mut guard) = state_arc.cache.lock() {
+                        *guard = Some(cache);
+                    }
+                    Some(r)
+                } else {
+                    None
+                };
                 let _ = app_clone.emit(
                     "disk-analyzer://progress",
                     DiskScanProgress {
                         scan_id,
                         phase: phase.to_string(),
                         root_path: root_for_thread.clone(),
-                        scanned_files: cache.summary.file_count,
-                        scanned_dirs: cache.summary.dir_count,
-                        scanned_bytes: cache.summary.total_bytes,
-                        skipped_count: cache.summary.skipped_count,
+                        scanned_files: summary_file_count,
+                        scanned_dirs: summary_dir_count,
+                        scanned_bytes: summary_total_bytes,
+                        skipped_count: summary_skipped_count,
                         current_path: root_for_thread.clone(),
                         duration_ms: elapsed_ms,
                         error: None,
                     },
                 );
-                if !is_cancelled {
-                    let resp = build_children_response(&cache, &root_for_thread)?;
-                    if let Ok(mut guard) = state_arc.cache.lock() {
-                        *guard = Some(cache);
-                    }
-                    Ok(resp)
+                if let Some(r) = resp {
+                    Ok(r)
                 } else {
                     Err(tr("扫描已取消", "Scan cancelled").to_string())
                 }
@@ -823,7 +839,7 @@ pub async fn start_disk_scan(
     .map_err(|e| e.to_string())?;
 
     if let Ok(mut guard) = state.active_cancel.lock() {
-        if guard.as_ref().map(|(id, _)| *id) == Some(scan_id) {
+        if guard.as_ref().map(|(id, _, _)| *id) == Some(scan_id) {
             *guard = None;
         }
     }
@@ -834,9 +850,37 @@ pub async fn start_disk_scan(
 #[tauri::command]
 pub fn cancel_disk_scan(state: State<'_, Arc<DiskAnalyzerState>>) {
     if let Ok(guard) = state.active_cancel.lock() {
-        if let Some((_, cancel)) = guard.as_ref() {
+        if let Some((_, _, cancel)) = guard.as_ref() {
             cancel.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+#[tauri::command]
+pub fn get_disk_analyzer_state(
+    state: State<'_, Arc<DiskAnalyzerState>>,
+    preferred_path: Option<String>,
+) -> DiskAnalyzerSnapshot {
+    let (scanning, active_root) = state
+        .active_cancel
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|(_, root, _)| (true, Some(root.clone()))))
+        .unwrap_or((false, None));
+
+    let cached = state.cache.lock().ok().and_then(|g| {
+        let cache = g.as_ref()?;
+        let target = preferred_path
+            .as_deref()
+            .filter(|p| p.starts_with(&cache.summary.root_path) && cache.dir_stats.contains_key(*p))
+            .unwrap_or(&cache.summary.root_path);
+        build_children_response(cache, target).ok()
+    });
+
+    DiskAnalyzerSnapshot {
+        scanning,
+        active_root,
+        cached,
     }
 }
 

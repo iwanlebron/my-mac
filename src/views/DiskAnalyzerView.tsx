@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type {
+  DiskAnalyzerSnapshot,
   DiskChildrenResponse,
   DiskEntry,
   DiskPreset,
@@ -30,6 +31,9 @@ import type {
 import { formatBytes } from "../utils/format";
 
 type SortKey = "size" | "name" | "files";
+
+// Remember the last browsed directory across tab switches inside the same session.
+let lastDiskViewPath: string | null = null;
 
 const STACK_COLORS = [
   "var(--mac-accent)",
@@ -128,6 +132,7 @@ export const DiskAnalyzerView: React.FC = () => {
     try {
       const resp = await invoke<DiskChildrenResponse>("start_disk_scan", { path: targetPath });
       if (activeScanRef.current !== reqId) return;
+      lastDiskViewPath = resp.current_path;
       setData(resp);
       setError(null);
     } catch (err) {
@@ -148,6 +153,24 @@ export const DiskAnalyzerView: React.FC = () => {
   useEffect(() => {
     const unlisten = listen<DiskScanProgress>("disk-analyzer://progress", ({ payload }) => {
       setProgress(payload);
+      if (payload.phase === "done") {
+        setScanning(false);
+        setSelectedRoot(payload.root_path);
+        void invoke<DiskChildrenResponse>("get_disk_analyzer_children", {
+          path: payload.root_path,
+        })
+          .then((resp) => {
+            lastDiskViewPath = resp.current_path;
+            setData(resp);
+            setError(null);
+          })
+          .catch(() => {});
+      } else if (payload.phase === "cancelled") {
+        setScanning(false);
+      } else if (payload.phase === "error") {
+        setScanning(false);
+        if (payload.error) setError(payload.error);
+      }
     });
     return () => {
       unlisten.then((off) => off()).catch(() => {});
@@ -156,11 +179,29 @@ export const DiskAnalyzerView: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    invoke<DiskPreset[]>("get_disk_analyzer_presets")
-      .then((list) => {
+    Promise.all([
+      invoke<DiskPreset[]>("get_disk_analyzer_presets"),
+      invoke<DiskAnalyzerSnapshot>("get_disk_analyzer_state", {
+        preferredPath: lastDiskViewPath,
+      }),
+    ])
+      .then(([list, snapshot]) => {
         if (!active) return;
         setPresets(list);
-        if (list.length > 0) {
+        if (snapshot.cached) {
+          setData(snapshot.cached);
+          setSelectedRoot(snapshot.active_root ?? snapshot.cached.summary.root_path);
+          lastDiskViewPath = snapshot.cached.current_path;
+        }
+        if (snapshot.scanning) {
+          setScanning(true);
+          if (snapshot.active_root) {
+            setSelectedRoot(snapshot.active_root);
+          }
+          return;
+        }
+        // Only auto-scan on very first open when there is no cached result yet.
+        if (!snapshot.cached && list.length > 0) {
           void runScan(list[0].path);
         }
       })
@@ -193,6 +234,7 @@ export const DiskAnalyzerView: React.FC = () => {
       const resp = await invoke<DiskChildrenResponse>("get_disk_analyzer_children", {
         path: dirPath,
       });
+      lastDiskViewPath = resp.current_path;
       setData(resp);
       setSelectedPaths(new Set());
       setSearch("");
@@ -393,22 +435,24 @@ export const DiskAnalyzerView: React.FC = () => {
         </div>
 
         {/* Live scanning bar */}
-        {scanning && progress && (
+        {scanning && (
           <div className="mac-subcard px-3 py-2.5 space-y-1.5">
             <div className="flex items-center justify-between gap-3 text-[12px]">
               <div className="flex items-center gap-2 text-[var(--mac-text)] font-medium min-w-0">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--mac-accent)] shrink-0" />
-                <span>{t("正在扫描磁盘…")}</span>
-                <span className="text-[var(--mac-text-tertiary)] font-normal truncate">
-                  {progress.current_path}
+                <span className="shrink-0 whitespace-nowrap">{t("正在扫描磁盘…")}</span>
+                <span className="text-[var(--mac-text-tertiary)] font-normal truncate min-w-0">
+                  {progress?.current_path || selectedRoot || ""}
                 </span>
               </div>
-              <div className="shrink-0 tabular-nums text-[var(--mac-text-secondary)]">
-                {formatBytes(progress.scanned_bytes)} · {progress.scanned_files.toLocaleString()} {t("个文件")}
-              </div>
+              {progress && (
+                <div className="shrink-0 whitespace-nowrap tabular-nums text-[var(--mac-text-secondary)]">
+                  {formatBytes(progress.scanned_bytes)} · {progress.scanned_files.toLocaleString()} {t("个文件")}
+                </div>
+              )}
             </div>
             <div className="h-1 rounded-full overflow-hidden bg-[var(--mac-track)]">
-              <div className="h-full w-1/3 rounded-full bg-[var(--mac-accent)] animate-pulse" />
+              <div className="mac-indeterminate-bar" />
             </div>
           </div>
         )}
@@ -507,7 +551,11 @@ export const DiskAnalyzerView: React.FC = () => {
 
       {/* Main directory explorer card */}
       {data && (
-        <div className="mac-card overflow-hidden">
+        <div
+          className={`mac-card overflow-hidden transition-opacity ${
+            scanning ? "opacity-55 pointer-events-none" : ""
+          }`}
+        >
           {/* Breadcrumbs, filter, sort */}
           <div className="px-4 py-3 border-b border-[var(--mac-divider)] flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-1.5 min-w-0 flex-1">
