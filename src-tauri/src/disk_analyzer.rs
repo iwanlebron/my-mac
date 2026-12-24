@@ -115,7 +115,8 @@ struct SharedCounters {
 pub struct DiskAnalyzerState {
     next_scan_id: AtomicU64,
     active_cancel: Mutex<Option<(u64, String, Arc<AtomicBool>)>>,
-    cache: Mutex<Option<ScanCache>>,
+    caches: Mutex<HashMap<String, ScanCache>>,
+    last_root: Mutex<Option<String>>,
 }
 
 impl DiskAnalyzerState {
@@ -123,9 +124,27 @@ impl DiskAnalyzerState {
         Self {
             next_scan_id: AtomicU64::new(1),
             active_cancel: Mutex::new(None),
-            cache: Mutex::new(None),
+            caches: Mutex::new(HashMap::new()),
+            last_root: Mutex::new(None),
         }
     }
+}
+
+fn path_within_root(path: &str, root: &str) -> bool {
+    if root == "/" {
+        return path.starts_with('/');
+    }
+    path == root || path.starts_with(&format!("{root}/"))
+}
+
+fn find_covering_cache<'a>(
+    caches: &'a HashMap<String, ScanCache>,
+    target: &str,
+) -> Option<&'a ScanCache> {
+    caches
+        .values()
+        .filter(|c| path_within_root(target, &c.summary.root_path) && c.dir_stats.contains_key(target))
+        .max_by_key(|c| c.summary.scan_id)
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -587,7 +606,7 @@ fn scan_root_parallel(
 fn build_children_response(cache: &ScanCache, path: &str) -> Result<DiskChildrenResponse, String> {
     let root = &cache.summary.root_path;
     let norm = normalize_path_string(Path::new(path));
-    if !norm.starts_with(root) {
+    if !path_within_root(&norm, root) {
         return Err(tr("路径不在当前扫描范围内", "Path is outside the current scan root").to_string());
     }
     let (current_size_bytes, current_file_count, current_dir_count) = cache
@@ -603,7 +622,10 @@ fn build_children_response(cache: &ScanCache, path: &str) -> Result<DiskChildren
     let parent_path = if norm == *root {
         None
     } else {
-        Path::new(&norm).parent().map(normalize_path_string).filter(|p| p.starts_with(root))
+        Path::new(&norm)
+            .parent()
+            .map(normalize_path_string)
+            .filter(|p| path_within_root(p, root))
     };
 
     Ok(DiskChildrenResponse {
@@ -718,12 +740,27 @@ pub async fn start_disk_scan(
     app: AppHandle,
     state: State<'_, Arc<DiskAnalyzerState>>,
     path: String,
+    force: Option<bool>,
 ) -> Result<DiskChildrenResponse, String> {
     let scan_path = PathBuf::from(&path);
     if !scan_path.is_absolute() {
         return Err(tr("请提供绝对路径", "Please provide an absolute path").to_string());
     }
     let root_norm = normalize_path_string(&scan_path);
+    let force_rescan = force.unwrap_or(false);
+
+    if !force_rescan {
+        if let Ok(guard) = state.caches.lock() {
+            if let Some(cache) = find_covering_cache(&guard, &root_norm) {
+                let resp = build_children_response(cache, &root_norm)?;
+                if let Ok(mut last) = state.last_root.lock() {
+                    *last = Some(cache.summary.root_path.clone());
+                }
+                return Ok(resp);
+            }
+        }
+    }
+
     let scan_id = state.next_scan_id.fetch_add(1, Ordering::Relaxed);
     let cancel = Arc::new(AtomicBool::new(false));
 
@@ -787,8 +824,11 @@ pub async fn start_disk_scan(
                 let phase = if is_cancelled { "cancelled" } else { "done" };
                 let resp = if !is_cancelled {
                     let r = build_children_response(&cache, &root_for_thread)?;
-                    if let Ok(mut guard) = state_arc.cache.lock() {
-                        *guard = Some(cache);
+                    if let Ok(mut guard) = state_arc.caches.lock() {
+                        guard.insert(root_for_thread.clone(), cache);
+                    }
+                    if let Ok(mut last) = state_arc.last_root.lock() {
+                        *last = Some(root_for_thread.clone());
                     }
                     Some(r)
                 } else {
@@ -868,13 +908,21 @@ pub fn get_disk_analyzer_state(
         .and_then(|g| g.as_ref().map(|(_, root, _)| (true, Some(root.clone()))))
         .unwrap_or((false, None));
 
-    let cached = state.cache.lock().ok().and_then(|g| {
-        let cache = g.as_ref()?;
-        let target = preferred_path
-            .as_deref()
-            .filter(|p| p.starts_with(&cache.summary.root_path) && cache.dir_stats.contains_key(*p))
-            .unwrap_or(&cache.summary.root_path);
-        build_children_response(cache, target).ok()
+    let last_root = state.last_root.lock().ok().and_then(|g| g.clone());
+    let cached = state.caches.lock().ok().and_then(|caches| {
+        if let Some(pref) = preferred_path.as_deref() {
+            let norm = normalize_path_string(Path::new(pref));
+            if let Some(c) = find_covering_cache(&caches, &norm) {
+                return build_children_response(c, &norm).ok();
+            }
+        }
+        if let Some(root) = last_root.as_deref() {
+            if let Some(c) = caches.get(root) {
+                return build_children_response(c, root).ok();
+            }
+        }
+        let latest = caches.values().max_by_key(|c| c.summary.scan_id)?;
+        build_children_response(latest, &latest.summary.root_path).ok()
     });
 
     DiskAnalyzerSnapshot {
@@ -889,14 +937,14 @@ pub fn get_disk_analyzer_children(
     state: State<'_, Arc<DiskAnalyzerState>>,
     path: String,
 ) -> Result<DiskChildrenResponse, String> {
+    let norm = normalize_path_string(Path::new(&path));
     let guard = state
-        .cache
+        .caches
         .lock()
         .map_err(|_| tr("无法读取扫描缓存", "Unable to read scan cache").to_string())?;
-    let cache = guard
-        .as_ref()
+    let cache = find_covering_cache(&guard, &norm)
         .ok_or_else(|| tr("尚未执行磁盘扫描", "No disk scan available yet").to_string())?;
-    build_children_response(cache, &path)
+    build_children_response(cache, &norm)
 }
 
 #[tauri::command]
@@ -1002,10 +1050,17 @@ end run"#;
 
             match output {
                 Ok(out) if out.status.success() => {
-                    if let Ok(mut guard) = state_arc.cache.lock() {
-                        if let Some(cache) = guard.as_mut() {
-                            freed_bytes = freed_bytes.saturating_add(remove_path_from_cache(cache, &norm));
+                    if let Ok(mut guard) = state_arc.caches.lock() {
+                        let mut item_freed = 0u64;
+                        for cache in guard.values_mut() {
+                            if path_within_root(&norm, &cache.summary.root_path) {
+                                let delta = remove_path_from_cache(cache, &norm);
+                                if delta > item_freed {
+                                    item_freed = delta;
+                                }
+                            }
                         }
+                        freed_bytes = freed_bytes.saturating_add(item_freed);
                     }
                     moved_paths.push(norm);
                 }
@@ -1104,5 +1159,32 @@ mod tests {
         let after = build_children_response(&cache, &normalize_path_string(root)).unwrap();
         assert_eq!(after.entries.len(), 1);
         assert_eq!(after.entries[0].name, "b.bin");
+    }
+
+    #[test]
+    fn test_path_within_root_and_covering_cache() {
+        assert!(path_within_root("/Users/alice", "/Users/alice"));
+        assert!(path_within_root("/Users/alice/Downloads", "/Users/alice"));
+        assert!(!path_within_root("/Users/alice2/Downloads", "/Users/alice"));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let sub = root.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::File::create(sub.join("x.bin")).unwrap().write_all(&vec![3u8; 4096]).unwrap();
+
+        let noop = |_: &str| {};
+        let parent_cache = scan_root_parallel(root, 1, None, &AtomicBool::new(false), &SharedCounters::default(), &noop).unwrap();
+        let child_cache = scan_root_parallel(&sub, 2, None, &AtomicBool::new(false), &SharedCounters::default(), &noop).unwrap();
+
+        let mut caches = HashMap::new();
+        caches.insert(parent_cache.summary.root_path.clone(), parent_cache);
+        caches.insert(child_cache.summary.root_path.clone(), child_cache);
+
+        let sub_str = normalize_path_string(&sub);
+        let root_str = normalize_path_string(root);
+        // Should pick newer child cache for `sub`, and parent cache for `root`.
+        assert_eq!(find_covering_cache(&caches, &sub_str).unwrap().summary.scan_id, 2);
+        assert_eq!(find_covering_cache(&caches, &root_str).unwrap().summary.scan_id, 1);
     }
 }

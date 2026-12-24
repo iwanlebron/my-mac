@@ -108,7 +108,7 @@ export const DiskAnalyzerView: React.FC = () => {
     };
   }, []);
 
-  const runScan = useCallback(async (targetPath: string) => {
+  const runScan = useCallback(async (targetPath: string, force = true) => {
     activeScanRef.current += 1;
     const reqId = activeScanRef.current;
     setSelectedRoot(targetPath);
@@ -130,7 +130,10 @@ export const DiskAnalyzerView: React.FC = () => {
     });
 
     try {
-      const resp = await invoke<DiskChildrenResponse>("start_disk_scan", { path: targetPath });
+      const resp = await invoke<DiskChildrenResponse>("start_disk_scan", {
+        path: targetPath,
+        force,
+      });
       if (activeScanRef.current !== reqId) return;
       lastDiskViewPath = resp.current_path;
       setData(resp);
@@ -149,6 +152,29 @@ export const DiskAnalyzerView: React.FC = () => {
       }
     }
   }, [showNotice, t]);
+
+  const openOrScanRoot = useCallback(async (targetPath: string) => {
+    // Reuse any cached scan that already covers this path without flashing a progress bar.
+    if (!scanning) {
+      try {
+        const cached = await invoke<DiskChildrenResponse>("get_disk_analyzer_children", {
+          path: targetPath,
+        });
+        activeScanRef.current += 1;
+        lastDiskViewPath = cached.current_path;
+        setSelectedRoot(targetPath);
+        setData(cached);
+        setSelectedPaths(new Set());
+        setSearch("");
+        setHoveredSegment(null);
+        setError(null);
+        return;
+      } catch {
+        // Cache miss: fall through to scan.
+      }
+    }
+    await runScan(targetPath, false);
+  }, [runScan, scanning]);
 
   useEffect(() => {
     const unlisten = listen<DiskScanProgress>("disk-analyzer://progress", ({ payload }) => {
@@ -222,12 +248,12 @@ export const DiskAnalyzerView: React.FC = () => {
     try {
       const picked = await invoke<string | null>("pick_disk_analyzer_folder");
       if (picked) {
-        await runScan(picked);
+        await openOrScanRoot(picked);
       }
     } catch (err) {
       showNotice("warn", String(err));
     }
-  }, [runScan, showNotice]);
+  }, [openOrScanRoot, showNotice]);
 
   const handleOpenDir = useCallback(async (dirPath: string) => {
     try {
@@ -394,7 +420,7 @@ export const DiskAnalyzerView: React.FC = () => {
               return (
                 <button
                   key={p.id}
-                  onClick={() => void runScan(p.path)}
+                  onClick={() => void openOrScanRoot(p.path)}
                   disabled={scanning && active}
                   className={`px-2.5 py-1 rounded-lg text-[12px] font-medium transition cursor-pointer ${
                     active
@@ -423,7 +449,7 @@ export const DiskAnalyzerView: React.FC = () => {
               </button>
             ) : (
               <button
-                onClick={() => selectedRoot && void runScan(selectedRoot)}
+                onClick={() => selectedRoot && void runScan(selectedRoot, true)}
                 disabled={!selectedRoot}
                 className="mac-btn-primary"
               >
