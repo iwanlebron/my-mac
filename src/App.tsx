@@ -11,8 +11,10 @@ import {
   ListTree,
   Package,
   Settings,
+  Smartphone,
+  Zap,
 } from "lucide-react";
-import { SystemSnapshot } from "./types";
+import { IphoneSnapshot, SystemSnapshot } from "./types";
 import { HardwareView } from "./views/HardwareView";
 import { DiskAnalyzerView } from "./views/DiskAnalyzerView";
 import { ProcessesView } from "./views/ProcessesView";
@@ -20,10 +22,11 @@ import { NetworkView } from "./views/NetworkView";
 import { HomebrewView } from "./views/HomebrewView";
 import { DockerView } from "./views/DockerView";
 import { AiUsageView } from "./views/AiUsageView";
+import { IphoneView } from "./views/IphoneView";
 import { SettingsView } from "./views/SettingsView";
 import { PopoverView } from "./views/PopoverView";
 
-type TabId = "hardware" | "processes" | "disk" | "network" | "homebrew" | "docker" | "ai";
+type TabId = "hardware" | "processes" | "disk" | "network" | "homebrew" | "docker" | "ai" | "iphone";
 
 // Only monitoring tabs subscribe to live samples. Rust retains the last 60 while away.
 function MonitorView({
@@ -67,26 +70,70 @@ function MonitorView({
 const MainLayout: React.FC = () => {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<TabId>("hardware");
+  const [iphoneSnapshot, setIphoneSnapshot] = useState<IphoneSnapshot | null>(null);
+  const [iphoneRefreshing, setIphoneRefreshing] = useState(false);
+
+  const refreshIphone = async () => {
+    setIphoneRefreshing(true);
+    try {
+      const snap = await invoke<IphoneSnapshot>("get_iphone_status", { force: true });
+      setIphoneSnapshot(snap);
+    } catch {
+      // ignore
+    } finally {
+      setIphoneRefreshing(false);
+    }
+  };
 
   useEffect(() => {
     document.documentElement.removeAttribute("data-theme");
     invoke("set_window_theme", { theme: "system" }).catch(() => {});
 
-    const unlisten = listen<string>("app://navigate", (ev) => {
+    invoke<IphoneSnapshot>("get_iphone_status", { force: false })
+      .then((snap) => setIphoneSnapshot(snap))
+      .catch(() => {});
+
+    const unlistenNav = listen<string>("app://navigate", (ev) => {
       const target = ev.payload as TabId;
-      if (["hardware", "processes", "disk", "network", "homebrew", "docker", "ai"].includes(target)) {
+      if (["hardware", "processes", "disk", "network", "homebrew", "docker", "ai", "iphone"].includes(target)) {
         setActiveTab(target);
       }
     });
 
+    const unlistenIphone = listen<IphoneSnapshot>("iphone://status", (ev) => {
+      setIphoneSnapshot(ev.payload);
+    });
+
     return () => {
-      unlisten.then((off) => off()).catch(() => {});
+      unlistenNav.then((off) => off()).catch(() => {});
+      unlistenIphone.then((off) => off()).catch(() => {});
     };
   }, []);
 
+  const iphoneConnected = Boolean(iphoneSnapshot?.connected && iphoneSnapshot.devices.length > 0);
+
+  // Automatically leave iPhone view when the device is unplugged
+  useEffect(() => {
+    if (!iphoneConnected && activeTab === "iphone") {
+      setActiveTab("hardware");
+    }
+  }, [iphoneConnected, activeTab]);
+
+  const primaryIphone = iphoneSnapshot?.devices[0];
+  const iphoneBadge = primaryIphone && primaryIphone.battery_percent !== null
+    ? `${primaryIphone.battery_percent}%`
+    : null;
+
   const navGroups: Array<{
     title: string;
-    items: Array<{ id: TabId; label: string; icon: React.ReactNode; iconColor: string }>;
+    items: Array<{
+      id: TabId;
+      label: string;
+      icon: React.ReactNode;
+      iconColor: string;
+      badge?: string | null;
+      charging?: boolean;
+    }>;
   }> = [
     {
       title: t("系统监控"),
@@ -117,6 +164,25 @@ const MainLayout: React.FC = () => {
         },
       ],
     },
+    ...(iphoneConnected
+      ? [
+          {
+            title: t("已连接设备"),
+            items: [
+              {
+                id: "iphone" as TabId,
+                label: primaryIphone?.device_name || primaryIphone?.product_name || "iPhone",
+                icon: <Smartphone className="w-4 h-4" />,
+                iconColor: primaryIphone?.is_charging
+                  ? "text-[var(--mac-green-bar)]"
+                  : "text-[var(--mac-accent)]",
+                badge: iphoneBadge,
+                charging: Boolean(primaryIphone?.is_charging),
+              },
+            ],
+          },
+        ]
+      : []),
     {
       title: t("开发工具"),
       items: [
@@ -183,7 +249,17 @@ const MainLayout: React.FC = () => {
                       }`}
                     >
                       <span className={active ? "text-white" : item.iconColor}>{item.icon}</span>
-                      <span>{item.label}</span>
+                      <span className="truncate flex-1 text-left">{item.label}</span>
+                      {item.badge && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 text-[11px] font-medium tabular-nums shrink-0 ${
+                            active ? "text-white/90" : "text-[var(--mac-text-tertiary)]"
+                          }`}
+                        >
+                          {item.charging && <Zap className="w-2.5 h-2.5 fill-current" />}
+                          {item.badge}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -226,6 +302,13 @@ const MainLayout: React.FC = () => {
           {activeTab === "homebrew" && <HomebrewView />}
           {activeTab === "docker" && <DockerView />}
           {activeTab === "ai" && <AiUsageView />}
+          {activeTab === "iphone" && iphoneSnapshot && (
+            <IphoneView
+              snapshot={iphoneSnapshot}
+              onRefresh={refreshIphone}
+              refreshing={iphoneRefreshing}
+            />
+          )}
         </div>
       </main>
     </div>

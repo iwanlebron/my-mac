@@ -508,3 +508,60 @@ export interface DiskAnalyzerSnapshot {
   active_root: string | null;
   cached: DiskChildrenResponse | null;
 }
+
+export interface IphoneDevice {
+  udid: string;
+  name: string;
+  device_name: string | null;
+  model_hint: string | null;
+  product_type: string | null;
+  product_name: string | null;
+  ios_version: string | null;
+  build_version: string | null;
+  hardware_model: string | null;
+  model_number: string | null;
+  region_info: string | null;
+  serial_number: string | null;
+  activation_state: string | null;
+  connection_type: string;
+  manufacturer: string | null;
+  usb_speed: string | null;
+  usb_power_ma: number | null;
+  trusted: boolean;
+  trust_error: string | null;
+  battery_percent: number | null;
+  is_charging: boolean | null;
+  external_connected: boolean | null;
+  cycle_count: number | null;
+  design_capacity_mah: number | null;
+  nominal_capacity_mah: number | null;
+  raw_max_capacity_mah: number | null;
+  health_percent: number | null;
+  battery_temp_c: number | null;
+  battery_voltage_mv: number | null;
+  instant_amperage_ma: number | null;
+  adapter_watts: number | null;
+  storage_total_bytes: number | null;
+  storage_available_bytes: number | null;
+  storage_data_capacity_bytes: number | null;
+  storage_system_bytes: number | null;
+  wifi_mac: string | null;
+  bluetooth_mac: string | null;
+  timezone: string | null;
+  phone_number: string | null;
+}
+
+export interface IphoneSnapshot {
+  connected: boolean;
+  devices: IphoneDevice[];
+  libimobiledevice_installed: boolean;
+  brew_available: boolean;
+  updated_at_ms: number;
+}
+
+export interface IphoneInstallLogEvent {
+  line: string;
+  stream: "stdout" | "stderr" | string;
+  done: boolean;
+  success: boolean;
+}

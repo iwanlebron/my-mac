@@ -6,6 +6,7 @@ mod disk_bench;
 mod docker;
 mod env_path;
 mod i18n;
+mod iphone;
 mod metrics;
 mod processes;
 mod speedtest;
@@ -22,6 +23,7 @@ use ai_usage::AiUsageState;
 use brew::BrewState;
 use docker::DockerState;
 use i18n::tr;
+use iphone::IphoneState;
 use metrics::{HardwareSampler, MetricsState};
 use speedtest::SpeedTestState;
 use updater::UpdaterState;
@@ -163,6 +165,7 @@ pub fn run() {
     let docker_state = DockerState::new();
     let process_state = processes::ProcessMonitorState::new();
     let disk_analyzer_state = Arc::new(disk_analyzer::DiskAnalyzerState::new());
+    let iphone_state = Arc::new(IphoneState::new());
 
     let metrics_for_loop = Arc::clone(&metrics_state);
 
@@ -172,6 +175,7 @@ pub fn run() {
         .manage(docker_state)
         .manage(process_state)
         .manage(disk_analyzer_state)
+        .manage(iphone_state)
         .invoke_handler(tauri::generate_handler![
             open_main_window,
             open_settings_window,
@@ -229,6 +233,8 @@ pub fn run() {
             ai_usage::get_ai_quotas,
             ai_usage::get_ai_token_analytics,
             ai_usage::link_codex_cli_to_path,
+            iphone::get_iphone_status,
+            iphone::install_libimobiledevice,
             updater::get_app_version,
             updater::check_for_updates,
             updater::install_update,
@@ -351,6 +357,9 @@ pub fn run() {
 
             // Automatically refresh AI quotas every 5 minutes while the app is running
             ai_usage::spawn_auto_refresh_loop(app.handle().clone());
+
+            // Watch USB iPhone presence so the sidebar entry appears only when connected
+            iphone::spawn_monitor_loop(app.handle().clone());
 
             Ok(())
         })
