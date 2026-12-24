@@ -12,7 +12,6 @@ import {
   Package,
   Settings,
   Smartphone,
-  Zap,
 } from "lucide-react";
 import { IphoneSnapshot, SystemSnapshot } from "./types";
 import { HardwareView } from "./views/HardwareView";
@@ -111,18 +110,7 @@ const MainLayout: React.FC = () => {
   }, []);
 
   const iphoneConnected = Boolean(iphoneSnapshot?.connected && iphoneSnapshot.devices.length > 0);
-
-  // Automatically leave iPhone view when the device is unplugged
-  useEffect(() => {
-    if (!iphoneConnected && activeTab === "iphone") {
-      setActiveTab("hardware");
-    }
-  }, [iphoneConnected, activeTab]);
-
   const primaryIphone = iphoneSnapshot?.devices[0];
-  const iphoneBadge = primaryIphone && primaryIphone.battery_percent !== null
-    ? `${primaryIphone.battery_percent}%`
-    : null;
 
   const navGroups: Array<{
     title: string;
@@ -131,8 +119,6 @@ const MainLayout: React.FC = () => {
       label: string;
       icon: React.ReactNode;
       iconColor: string;
-      badge?: string | null;
-      charging?: boolean;
     }>;
   }> = [
     {
@@ -164,25 +150,21 @@ const MainLayout: React.FC = () => {
         },
       ],
     },
-    ...(iphoneConnected
-      ? [
-          {
-            title: t("已连接设备"),
-            items: [
-              {
-                id: "iphone" as TabId,
-                label: primaryIphone?.device_name || primaryIphone?.product_name || "iPhone",
-                icon: <Smartphone className="w-4 h-4" />,
-                iconColor: primaryIphone?.is_charging
-                  ? "text-[var(--mac-green-bar)]"
-                  : "text-[var(--mac-accent)]",
-                badge: iphoneBadge,
-                charging: Boolean(primaryIphone?.is_charging),
-              },
-            ],
-          },
-        ]
-      : []),
+    {
+      title: t("已连接设备"),
+      items: [
+        {
+          id: "iphone" as TabId,
+          label: "iPhone",
+          icon: <Smartphone className="w-4 h-4" />,
+          iconColor: iphoneConnected
+            ? primaryIphone?.is_charging
+              ? "text-[var(--mac-green-bar)]"
+              : "text-[var(--mac-accent)]"
+            : "text-[var(--mac-text-tertiary)]",
+        },
+      ],
+    },
     {
       title: t("开发工具"),
       items: [
@@ -250,16 +232,6 @@ const MainLayout: React.FC = () => {
                     >
                       <span className={active ? "text-white" : item.iconColor}>{item.icon}</span>
                       <span className="truncate flex-1 text-left">{item.label}</span>
-                      {item.badge && (
-                        <span
-                          className={`inline-flex items-center gap-0.5 text-[11px] font-medium tabular-nums shrink-0 ${
-                            active ? "text-white/90" : "text-[var(--mac-text-tertiary)]"
-                          }`}
-                        >
-                          {item.charging && <Zap className="w-2.5 h-2.5 fill-current" />}
-                          {item.badge}
-                        </span>
-                      )}
                     </button>
                   );
                 })}
@@ -302,7 +274,7 @@ const MainLayout: React.FC = () => {
           {activeTab === "homebrew" && <HomebrewView />}
           {activeTab === "docker" && <DockerView />}
           {activeTab === "ai" && <AiUsageView />}
-          {activeTab === "iphone" && iphoneSnapshot && (
+          {activeTab === "iphone" && (
             <IphoneView
               snapshot={iphoneSnapshot}
               onRefresh={refreshIphone}

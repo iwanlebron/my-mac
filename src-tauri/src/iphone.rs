@@ -265,7 +265,179 @@ fn collect_usb_iphones_from_json(json_str: &str) -> Vec<UsbIphoneInfo> {
     found
 }
 
+fn format_link_speed(bps: u64) -> String {
+    if bps >= 1_000_000_000 {
+        let gbps = bps as f64 / 1_000_000_000.0;
+        if (gbps - gbps.round()).abs() < 0.05 {
+            format!("{} Gb/s", gbps.round() as u64)
+        } else {
+            format!("{:.1} Gb/s", gbps)
+        }
+    } else if bps >= 1_000_000 {
+        format!("{} Mb/s", bps / 1_000_000)
+    } else {
+        format!("{} b/s", bps)
+    }
+}
+
+fn extract_ioreg_quoted_value(line: &str) -> Option<String> {
+    let (_, rhs) = line.split_once('=')?;
+    let trimmed = rhs.trim();
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            return Some(rest[..end].to_string());
+        }
+    }
+    None
+}
+
+fn extract_ioreg_u64_value(line: &str) -> Option<u64> {
+    let (_, rhs) = line.split_once('=')?;
+    rhs.trim().parse::<u64>().ok()
+}
+
+/// Parses `ioreg -p IOUSB -l -w 0` output for connected Apple iPhone USB host devices.
+/// Works on both legacy Intel macOS and modern Apple Silicon macOS (where
+/// `system_profiler SPUSBDataType` may return empty output).
+fn parse_ioreg_usb_iphones(text: &str) -> Vec<UsbIphoneInfo> {
+    let mut found = Vec::new();
+    let mut in_node = false;
+    let mut is_iphone_name = false;
+    let mut supports_ios = false;
+    let mut vendor_id: Option<u64> = None;
+    let mut product_name: Option<String> = None;
+    let mut vendor_name: Option<String> = None;
+    let mut serial: Option<String> = None;
+    let mut link_speed_bps: Option<u64> = None;
+    let mut power_ma: Option<u32> = None;
+
+    let flush = |found: &mut Vec<UsbIphoneInfo>,
+                 is_iphone_name: bool,
+                 supports_ios: bool,
+                 vendor_id: Option<u64>,
+                 product_name: Option<String>,
+                 vendor_name: Option<String>,
+                 serial: Option<String>,
+                 link_speed_bps: Option<u64>,
+                 power_ma: Option<u32>| {
+        let is_apple = vendor_id == Some(0x05ac)
+            || vendor_name
+                .as_deref()
+                .map(|v| v.to_lowercase().contains("apple"))
+                .unwrap_or(false);
+        let name_matches = is_iphone_name
+            || product_name
+                .as_deref()
+                .map(|n| n.to_lowercase().contains("iphone"))
+                .unwrap_or(false);
+
+        if is_apple && name_matches && (supports_ios || is_iphone_name) {
+            found.push(UsbIphoneInfo {
+                name: product_name.unwrap_or_else(|| "iPhone".to_string()),
+                serial_number: serial.filter(|s| !s.is_empty()),
+                manufacturer: vendor_name.or_else(|| Some("Apple Inc.".to_string())),
+                speed: link_speed_bps.map(format_link_speed),
+                power_ma: power_ma.filter(|&v| v > 0),
+            });
+        }
+    };
+
+    for raw_line in text.lines() {
+        let trimmed = raw_line
+            .trim_start_matches(|c: char| c == ' ' || c == '|' || c == '\t');
+
+        if trimmed.starts_with("+-o ") {
+            if in_node {
+                flush(
+                    &mut found,
+                    is_iphone_name,
+                    supports_ios,
+                    vendor_id,
+                    product_name.take(),
+                    vendor_name.take(),
+                    serial.take(),
+                    link_speed_bps.take(),
+                    power_ma.take(),
+                );
+            }
+            in_node = true;
+            is_iphone_name = trimmed.contains("iPhone@");
+            supports_ios = false;
+            vendor_id = None;
+            product_name = None;
+            vendor_name = None;
+            serial = None;
+            link_speed_bps = None;
+            power_ma = None;
+            continue;
+        }
+
+        if !in_node {
+            continue;
+        }
+
+        if trimmed.starts_with("\"kUSBProductString\"") || trimmed.starts_with("\"USB Product Name\"") {
+            if product_name.is_none() {
+                product_name = extract_ioreg_quoted_value(trimmed);
+            }
+        } else if trimmed.starts_with("\"kUSBVendorString\"") || trimmed.starts_with("\"USB Vendor Name\"") {
+            if vendor_name.is_none() {
+                vendor_name = extract_ioreg_quoted_value(trimmed);
+            }
+        } else if trimmed.starts_with("\"kUSBSerialNumberString\"") || trimmed.starts_with("\"USB Serial Number\"") {
+            if serial.is_none() {
+                serial = extract_ioreg_quoted_value(trimmed);
+            }
+        } else if trimmed.starts_with("\"idVendor\"") {
+            vendor_id = extract_ioreg_u64_value(trimmed);
+        } else if trimmed.starts_with("\"SupportsIPhoneOS\"") {
+            supports_ios = trimmed.to_lowercase().contains("yes") || trimmed.to_lowercase().contains("true");
+        } else if trimmed.starts_with("\"UsbLinkSpeed\"") {
+            link_speed_bps = extract_ioreg_u64_value(trimmed);
+        } else if trimmed.starts_with("\"UsbPowerSinkAllocation\"")
+            || trimmed.starts_with("\"UsbPowerSinkCapability\"")
+            || trimmed.starts_with("\"kUSBConfigurationCurrentOverride\"")
+        {
+            if power_ma.is_none() {
+                power_ma = extract_ioreg_u64_value(trimmed).map(|v| v as u32);
+            }
+        }
+    }
+
+    if in_node {
+        flush(
+            &mut found,
+            is_iphone_name,
+            supports_ios,
+            vendor_id,
+            product_name,
+            vendor_name,
+            serial,
+            link_speed_bps,
+            power_ma,
+        );
+    }
+
+    found
+}
+
 fn detect_usb_iphones() -> Vec<UsbIphoneInfo> {
+    if let Ok(out) = std::process::Command::new("/usr/sbin/ioreg")
+        .args(["-p", "IOUSB", "-l", "-w", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+    {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let devices = parse_ioreg_usb_iphones(&text);
+            if !devices.is_empty() {
+                return devices;
+            }
+        }
+    }
+
+    // Fallback for older macOS environments via system_profiler
     let output = std::process::Command::new("/usr/sbin/system_profiler")
         .args(["SPUSBDataType", "-json"])
         .stdout(Stdio::piped())
@@ -1039,5 +1211,31 @@ mod tests {
         assert_eq!(map.get("DeviceName").map(String::as_str), Some("My iPhone"));
         assert_eq!(map.get("ProductType").map(String::as_str), Some("iPhone16,1"));
         assert_eq!(map_product_type_to_name("iPhone16,1"), Some("iPhone 15 Pro"));
+    }
+
+    #[test]
+    fn parses_ioreg_usb_iphone() {
+        let ioreg = r#"
++-o Root  <class IORegistryEntry, id 0x100000100, retain 37>
+  +-o AppleT8132USBXHCI@02000000  <class AppleT8132USBXHCI, id 0x10000040e, registered, matched, active, busy 0, retain 166>
+  | +-o iPhone@02100000  <class IOUSBHostDevice, id 0x100009661, registered, matched, active, busy 0, retain 73>
+  |     {
+  |       "kUSBSerialNumberString" = "00008140001E289E18A2201C"
+  |       "UsbLinkSpeed" = 480000000
+  |       "UsbPowerSinkCapability" = 2400
+  |       "kUSBProductString" = "iPhone"
+  |       "kUSBVendorString" = "Apple Inc."
+  |       "idVendor" = 1452
+  |       "SupportsIPhoneOS" = Yes
+  |       "UsbPowerSinkAllocation" = 2400
+  |     }
+"#;
+        let devices = parse_ioreg_usb_iphones(ioreg);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].name, "iPhone");
+        assert_eq!(devices[0].serial_number.as_deref(), Some("00008140001E289E18A2201C"));
+        assert_eq!(devices[0].manufacturer.as_deref(), Some("Apple Inc."));
+        assert_eq!(devices[0].speed.as_deref(), Some("480 Mb/s"));
+        assert_eq!(devices[0].power_ma, Some(2400));
     }
 }

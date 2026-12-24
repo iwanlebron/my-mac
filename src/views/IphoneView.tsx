@@ -28,7 +28,7 @@ import { IphoneDevice, IphoneInstallLogEvent, IphoneSnapshot } from "../types";
 import { formatBytes } from "../utils/format";
 
 interface IphoneViewProps {
-  snapshot: IphoneSnapshot;
+  snapshot: IphoneSnapshot | null;
   onRefresh: () => Promise<void>;
   refreshing: boolean;
 }
@@ -113,19 +113,46 @@ export const IphoneView: React.FC<IphoneViewProps> = ({ snapshot, onRefresh, ref
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const devices = snapshot.devices;
+  const devices = snapshot?.devices ?? [];
   const activeDevice: IphoneDevice | undefined =
     devices.find((d) => d.udid === selectedUdid) ?? devices[0];
 
-  if (!activeDevice) {
+  if (!snapshot) {
     return (
       <div className="flex flex-col h-full items-center justify-center gap-3 text-center">
-        <div className="w-12 h-12 rounded-2xl bg-[var(--mac-grouped)] flex items-center justify-center text-[var(--mac-text-tertiary)]">
-          <Smartphone className="w-6 h-6" />
+        <RefreshCw className="w-5 h-5 animate-spin text-[var(--mac-text-tertiary)]" />
+        <div className="text-[13px] text-[var(--mac-text-secondary)]">
+          {t("正在读取 iPhone 信息…")}
         </div>
-        <div className="text-[14px] font-semibold text-[var(--mac-text)]">{t("未连接 iPhone")}</div>
-        <div className="text-[12px] text-[var(--mac-text-secondary)]">
-          {t("请使用数据线将 iPhone 连接到 Mac")}
+      </div>
+    );
+  }
+
+  if (!activeDevice) {
+    return (
+      <div className="flex h-full items-center justify-center px-4">
+        <div className="mac-card p-8 max-w-md w-full text-center space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--mac-grouped)] flex items-center justify-center text-[var(--mac-text-tertiary)]">
+            <Smartphone className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-[16px] font-semibold tracking-tight text-[var(--mac-text)]">
+              {t("未连接 iPhone")}
+            </h2>
+            <p className="text-[12.5px] leading-relaxed text-[var(--mac-text-secondary)]">
+              {t("请使用数据线将 iPhone 连接到 Mac")}
+            </p>
+          </div>
+          <div className="pt-1">
+            <button
+              onClick={onRefresh}
+              disabled={refreshing}
+              className="mac-btn-primary"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              <span>{t("重新检测")}</span>
+            </button>
+          </div>
         </div>
       </div>
     );
