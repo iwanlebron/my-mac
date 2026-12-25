@@ -265,13 +265,13 @@ const MainLayout: React.FC = () => {
       items: [
         {
           id: "ai",
-          label: t("AI 用量"),
+          label: t("配额用量"),
           icon: <Bot className="w-4 h-4" />,
           iconColor: "text-[var(--mac-purple-bar)]",
         },
         {
           id: "local_ai",
-          label: t("本地 AI"),
+          label: t("本地模型"),
           icon: <Cpu className="w-4 h-4" />,
           iconColor: "text-[var(--mac-accent)]",
         },

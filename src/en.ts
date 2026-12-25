@@ -8,6 +8,8 @@ export const english = {
   "开发工具": "Developer Tools",
   "AI 工具": "AI Tools",
   "AI 用量": "AI Usage",
+  "配额用量": "Usage & Quotas",
+  "本地模型": "Local Models",
   "设置": "Settings",
   "刷新中 ·": "Refreshing ·",
   "刷新失败 ·": "Refresh failed ·",

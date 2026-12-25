@@ -1,6 +1,6 @@
 [package]
 name = "my-mac-pulse"
-version = "1.0.29"
+version = "1.0.30"
 description = "Native macOS Apple Silicon Hardware, Network Speedtest, Homebrew, Docker & AI Quota Monitor"
 authors = ["iwanlebron"]
 license = "MIT"
