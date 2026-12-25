@@ -9,9 +9,7 @@ import {
   Code2,
   Cpu,
   Gauge,
-  HardDrive,
   Headphones,
-  ListTree,
   Monitor,
   Package,
   Settings,
@@ -19,8 +17,6 @@ import {
 } from "lucide-react";
 import { AirPodsSnapshot, DisplaySnapshot, IphoneSnapshot, SystemSnapshot } from "./types";
 import { HardwareView } from "./views/HardwareView";
-import { DiskAnalyzerView } from "./views/DiskAnalyzerView";
-import { ProcessesView } from "./views/ProcessesView";
 import { NetworkView } from "./views/NetworkView";
 import { HomebrewView } from "./views/HomebrewView";
 import { DockerView } from "./views/DockerView";
@@ -33,15 +29,13 @@ import { DisplayView } from "./views/DisplayView";
 import { SettingsView } from "./views/SettingsView";
 import { PopoverView } from "./views/PopoverView";
 
-type TabId = "hardware" | "processes" | "disk" | "network" | "homebrew" | "docker" | "go" | "ai" | "local_ai" | "iphone" | "airpods" | "display";
+type TabId = "hardware" | "network" | "homebrew" | "docker" | "go" | "ai" | "local_ai" | "iphone" | "airpods" | "display";
 
 // Only monitoring tabs subscribe to live samples. Rust retains the last 60 while away.
 function MonitorView({
   tab,
-  onNavigate,
 }: {
   tab: "hardware" | "network";
-  onNavigate: (tab: TabId) => void;
 }) {
   const [history, setHistory] = useState<SystemSnapshot[]>([]);
 
@@ -68,7 +62,7 @@ function MonitorView({
   }, []);
 
   return tab === "hardware" ? (
-    <HardwareView history={history} onOpenProcesses={() => onNavigate("processes")} />
+    <HardwareView history={history} />
   ) : (
     <NetworkView history={history} />
   );
@@ -138,7 +132,7 @@ const MainLayout: React.FC = () => {
 
     const unlistenNav = listen<string>("app://navigate", (ev) => {
       const target = ev.payload as TabId;
-      if (["hardware", "processes", "disk", "network", "homebrew", "docker", "go", "ai", "local_ai", "iphone", "airpods", "display"].includes(target)) {
+      if (["hardware", "network", "homebrew", "docker", "go", "ai", "local_ai", "iphone", "airpods", "display"].includes(target)) {
         setActiveTab(target);
       }
     });
@@ -185,18 +179,6 @@ const MainLayout: React.FC = () => {
           label: t("硬件概览"),
           icon: <Activity className="w-4 h-4" />,
           iconColor: "text-[var(--mac-green-bar)]",
-        },
-        {
-          id: "processes",
-          label: t("进程监控"),
-          icon: <ListTree className="w-4 h-4" />,
-          iconColor: "text-[var(--mac-red-bar)]",
-        },
-        {
-          id: "disk",
-          label: t("磁盘分析"),
-          icon: <HardDrive className="w-4 h-4" />,
-          iconColor: "text-[var(--mac-teal-bar)]",
         },
         {
           id: "network",
@@ -351,10 +333,8 @@ const MainLayout: React.FC = () => {
 
         <div className="flex-1 overflow-y-auto px-6 py-5">
           {(activeTab === "hardware" || activeTab === "network") && (
-            <MonitorView tab={activeTab} onNavigate={setActiveTab} />
+            <MonitorView tab={activeTab} />
           )}
-          {activeTab === "processes" && <ProcessesView />}
-          {activeTab === "disk" && <DiskAnalyzerView />}
           {activeTab === "homebrew" && <HomebrewView />}
           {activeTab === "docker" && <DockerView />}
           {activeTab === "go" && <GoVersionsView />}

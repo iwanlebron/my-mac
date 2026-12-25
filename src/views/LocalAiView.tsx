@@ -91,6 +91,82 @@ const DEFAULT_MLX_ENDPOINT = "http://127.0.0.1:8080/v1";
 
 type ModelCategory = "all" | "trending" | "light" | "general" | "coding" | "reasoning";
 
+type ModelCapability =
+  | "tools"
+  | "agent"
+  | "thinking"
+  | "coding"
+  | "long_ctx"
+  | "writing"
+  | "fast";
+
+interface CapabilityMeta {
+  labelKey:
+    | "工具 / MCP"
+    | "Agent / Skill"
+    | "深度思考"
+    | "代码"
+    | "长上下文"
+    | "写作翻译"
+    | "极速对话";
+  tipKey:
+    | "支持 OpenAI Tool Calling，可通过外部客户端（如 LM Studio / Cline / Cherry Studio）挂载 MCP"
+    | "工具调用与指令遵循较稳，适合多步 Agent 与 Skill 编排"
+    | "支持思维链（Thinking / Reasoning）深度推理"
+    | "针对代码生成、重构与工程排错优化"
+    | "支持超长上下文窗口，适合大文档与多工具 Schema"
+    | "文风自然，适合写作、润色与多语言翻译"
+    | "超低延迟与极低内存占用，适合轻量问答与快速验证";
+  bg: string;
+  color: string;
+}
+
+const CAPABILITY_META: Record<ModelCapability, CapabilityMeta> = {
+  tools: {
+    labelKey: "工具 / MCP",
+    tipKey:
+      "支持 OpenAI Tool Calling，可通过外部客户端（如 LM Studio / Cline / Cherry Studio）挂载 MCP",
+    bg: "var(--mac-accent-soft)",
+    color: "var(--mac-accent)",
+  },
+  agent: {
+    labelKey: "Agent / Skill",
+    tipKey: "工具调用与指令遵循较稳，适合多步 Agent 与 Skill 编排",
+    bg: "var(--mac-green-soft)",
+    color: "var(--mac-green)",
+  },
+  thinking: {
+    labelKey: "深度思考",
+    tipKey: "支持思维链（Thinking / Reasoning）深度推理",
+    bg: "var(--mac-orange-soft)",
+    color: "var(--mac-orange)",
+  },
+  coding: {
+    labelKey: "代码",
+    tipKey: "针对代码生成、重构与工程排错优化",
+    bg: "var(--mac-grouped)",
+    color: "var(--mac-text-secondary)",
+  },
+  long_ctx: {
+    labelKey: "长上下文",
+    tipKey: "支持超长上下文窗口，适合大文档与多工具 Schema",
+    bg: "var(--mac-grouped)",
+    color: "var(--mac-text-secondary)",
+  },
+  writing: {
+    labelKey: "写作翻译",
+    tipKey: "文风自然，适合写作、润色与多语言翻译",
+    bg: "var(--mac-grouped)",
+    color: "var(--mac-text-secondary)",
+  },
+  fast: {
+    labelKey: "极速对话",
+    tipKey: "超低延迟与极低内存占用，适合轻量问答与快速验证",
+    bg: "var(--mac-grouped)",
+    color: "var(--mac-text-secondary)",
+  },
+};
+
 interface CatalogModel {
   id: string;
   title: string;
@@ -99,6 +175,7 @@ interface CatalogModel {
   sizeHint: string;
   ramGb: number;
   category: Exclude<ModelCategory, "all" | "trending">;
+  capabilities: ModelCapability[];
   descKey:
     | "最新 Qwen3.5 超轻极速版，毫秒级响应"
     | "最新 4B 全能小钢炮，后台常驻无感"
@@ -122,6 +199,7 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~0.5 GB",
     ramGb: 1,
     category: "light",
+    capabilities: ["fast", "thinking"],
     descKey: "最新 Qwen3.5 超轻极速版，毫秒级响应",
   },
   {
@@ -132,6 +210,7 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~2.4 GB",
     ramGb: 4,
     category: "light",
+    capabilities: ["tools", "thinking", "long_ctx"],
     descKey: "最新 4B 全能小钢炮，后台常驻无感",
   },
   {
@@ -142,6 +221,7 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~2.6 GB",
     ramGb: 4,
     category: "light",
+    capabilities: ["tools", "thinking", "long_ctx"],
     descKey: "Google 最新 Gemma 4 端侧模型，轻快精准",
   },
   {
@@ -152,6 +232,7 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~5.2 GB",
     ramGb: 7,
     category: "general",
+    capabilities: ["tools", "agent", "thinking", "long_ctx"],
     descKey: "MLX 社区最火 9B 主力，速度与质量兼得",
   },
   {
@@ -162,6 +243,7 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~4.6 GB",
     ramGb: 6,
     category: "general",
+    capabilities: ["tools", "thinking", "long_ctx"],
     descKey: "原生支持思考与快速双模式切换",
   },
   {
@@ -172,6 +254,7 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~7.0 GB",
     ramGb: 9,
     category: "general",
+    capabilities: ["writing", "long_ctx"],
     descKey: "Google QAT 感知量化 12B，写作翻译出色",
   },
   {
@@ -182,6 +265,7 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~8.2 GB",
     ramGb: 11,
     category: "general",
+    capabilities: ["tools", "agent", "thinking", "long_ctx"],
     descKey: "24GB 机型高画质旗舰主力，复杂任务稳健",
   },
   {
@@ -192,6 +276,7 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~4.6 GB",
     ramGb: 6,
     category: "reasoning",
+    capabilities: ["thinking", "tools", "coding"],
     descKey: "新版 DeepSeek-R1-0528 蒸馏推理模型",
   },
   {
@@ -202,6 +287,7 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~14.0 GB",
     ramGb: 16,
     category: "coding",
+    capabilities: ["agent", "tools", "coding", "long_ctx"],
     descKey: "Mistral 新一代代码 Agent 模型，工程能力强",
   },
   {
@@ -212,6 +298,7 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~17.0 GB",
     ramGb: 19,
     category: "coding",
+    capabilities: ["agent", "tools", "coding", "long_ctx"],
     descKey: "MoE 架构仅激活 3B 参数，24GB 编程飞快",
   },
   {
@@ -222,9 +309,75 @@ const DOWNLOADABLE_MODELS: CatalogModel[] = [
     sizeHint: "~15.5 GB",
     ramGb: 18,
     category: "reasoning",
+    capabilities: ["agent", "tools", "thinking", "coding", "long_ctx"],
     descKey: "社区顶流 27B 新旗舰，24GB 可跑顶配",
   },
 ];
+
+const CATALOG_BY_ID = new Map<string, CatalogModel>(
+  DOWNLOADABLE_MODELS.map((m) => [m.id.toLowerCase(), m]),
+);
+
+function inferModelCapabilities(modelId: string): ModelCapability[] {
+  const exact = CATALOG_BY_ID.get(modelId.toLowerCase());
+  if (exact) return exact.capabilities;
+
+  const lower = modelId.toLowerCase();
+  const caps = new Set<ModelCapability>();
+  const isTiny = /(?:^|[-_/])(0\.\d|1(?:\.\d)?|2(?:\.\d)?)b(?:$|[-_/.])/i.test(lower);
+
+  if (lower.includes("devstral") || lower.includes("coder") || lower.includes("codestral")) {
+    caps.add("coding");
+    if (!isTiny) caps.add("tools");
+    if (lower.includes("devstral") || lower.includes("qwen3-coder")) {
+      caps.add("agent");
+    }
+  }
+
+  if (
+    lower.includes("-r1") ||
+    lower.includes("thinking") ||
+    lower.includes("reasoning") ||
+    lower.includes("qwq")
+  ) {
+    caps.add("thinking");
+  }
+
+  if (lower.includes("qwen3") || lower.includes("gemma-4") || lower.includes("gemma4")) {
+    if (isTiny) {
+      caps.add("fast");
+    } else {
+      caps.add("tools");
+      caps.add("long_ctx");
+      if (!lower.includes("coder")) {
+        caps.add("thinking");
+      }
+      if (/(?:^|[-_/])(9|14|24|27|30|32|70|72)b(?:$|[-_/.])/i.test(lower)) {
+        caps.add("agent");
+      }
+    }
+  } else if (
+    lower.includes("llama-3.1") ||
+    lower.includes("llama-3.2") ||
+    lower.includes("llama-3.3") ||
+    lower.includes("mistral") ||
+    lower.includes("qwen2.5") ||
+    lower.includes("glm-4")
+  ) {
+    if (isTiny) {
+      caps.add("fast");
+    } else {
+      caps.add("tools");
+    }
+  } else if (lower.includes("gemma-3") || lower.includes("gemma3")) {
+    caps.add("writing");
+    caps.add("long_ctx");
+  } else if (isTiny) {
+    caps.add("fast");
+  }
+
+  return Array.from(caps).slice(0, 4);
+}
 
 export const LocalAiView: React.FC = () => {
   const { t } = useI18n();
@@ -1019,7 +1172,9 @@ export const LocalAiView: React.FC = () => {
                   </div>
                 ) : (
                   <div className="mac-subcard divide-y divide-[var(--mac-divider)]">
-                    {overview.models.map((m) => (
+                    {overview.models.map((m) => {
+                      const caps = inferModelCapabilities(m.id);
+                      return (
                       <div
                         key={m.id}
                         className="px-3.5 py-2.5 flex items-center justify-between gap-2.5"
@@ -1041,8 +1196,23 @@ export const LocalAiView: React.FC = () => {
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-[var(--mac-text-tertiary)] tabular-nums mt-0.5">
-                            {formatBytes(m.size_bytes)}
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            <span className="text-[11px] text-[var(--mac-text-tertiary)] tabular-nums">
+                              {formatBytes(m.size_bytes)}
+                            </span>
+                            {caps.map((cap) => {
+                              const meta = CAPABILITY_META[cap];
+                              return (
+                                <span
+                                  key={cap}
+                                  title={t(meta.tipKey)}
+                                  className="px-1.5 py-0.5 rounded text-[10px] font-medium"
+                                  style={{ background: meta.bg, color: meta.color }}
+                                >
+                                  {t(meta.labelKey)}
+                                </span>
+                              );
+                            })}
                           </div>
                         </div>
 
@@ -1097,7 +1267,8 @@ export const LocalAiView: React.FC = () => {
                           )}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1172,12 +1343,13 @@ export const LocalAiView: React.FC = () => {
                           const pullingThis = busyAction === `pull:${rm.id}`;
                           const fit = rm.estimated_ram_gb ? getFitBadge(rm.estimated_ram_gb) : null;
                           const shortTitle = rm.id.replace("mlx-community/", "");
+                          const caps = inferModelCapabilities(rm.id);
                           return (
                             <div
                               key={rm.id}
                               className="mac-subcard p-3 flex flex-col justify-between gap-2 border border-transparent hover:border-[var(--mac-border)] transition"
                             >
-                              <div className="space-y-1">
+                              <div className="space-y-1.5">
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
                                     <div className="text-[12.5px] font-semibold text-[var(--mac-text)] truncate">
@@ -1196,6 +1368,23 @@ export const LocalAiView: React.FC = () => {
                                     </span>
                                   )}
                                 </div>
+                                {caps.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {caps.map((cap) => {
+                                      const meta = CAPABILITY_META[cap];
+                                      return (
+                                        <span
+                                          key={cap}
+                                          title={t(meta.tipKey)}
+                                          className="px-1.5 py-0.5 rounded text-[10px] font-medium"
+                                          style={{ background: meta.bg, color: meta.color }}
+                                        >
+                                          {t(meta.labelKey)}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                                 <button
                                   onClick={() =>
                                     invoke("open_external_url", {
@@ -1284,6 +1473,21 @@ export const LocalAiView: React.FC = () => {
                           <p className="text-[11px] text-[var(--mac-text-secondary)] leading-relaxed">
                             {t(rec.descKey)}
                           </p>
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {rec.capabilities.map((cap) => {
+                              const meta = CAPABILITY_META[cap];
+                              return (
+                                <span
+                                  key={cap}
+                                  title={t(meta.tipKey)}
+                                  className="px-1.5 py-0.5 rounded text-[10px] font-medium"
+                                  style={{ background: meta.bg, color: meta.color }}
+                                >
+                                  {t(meta.labelKey)}
+                                </span>
+                              );
+                            })}
+                          </div>
                           <button
                             onClick={() =>
                               invoke("open_external_url", {

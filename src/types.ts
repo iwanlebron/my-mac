@@ -5,46 +5,6 @@ export interface ProcessBrief {
   memory_bytes: number;
 }
 
-export interface ProcessItem {
-  pid: number;
-  parent_pid: number | null;
-  name: string;
-  exe_path: string;
-  cmd: string;
-  status: string;
-  cpu_usage: number;
-  memory_bytes: number;
-  disk_read_bps: number;
-  disk_write_bps: number;
-  total_disk_read_bytes: number;
-  total_disk_write_bytes: number;
-  net_rx_bps: number;
-  net_tx_bps: number;
-  total_net_rx_bytes: number;
-  total_net_tx_bytes: number;
-  run_time_secs: number;
-  is_system: boolean;
-  is_protected: boolean;
-}
-
-export interface ProcessesSnapshot {
-  timestamp_ms: number;
-  total_count: number;
-  user_count: number;
-  system_count: number;
-  total_memory_bytes: number;
-  cpu_core_count: number;
-  processes: ProcessItem[];
-}
-
-export interface TerminateGroupResult {
-  terminated: number;
-  already_exited: number;
-  skipped_protected: number;
-  failed_count: number;
-  first_error: string | null;
-}
-
 export interface CpuMetrics {
   brand: string;
   total_usage: number;
@@ -435,78 +395,6 @@ export interface AiTokenAnalytics {
   model_breakdown: ModelUsageItem[];
   project_leaderboard: ProjectUsageItem[];
   recent_sessions: SessionUsageItem[];
-}
-
-export interface DiskPreset {
-  id: string;
-  path: string;
-  label_zh: string;
-  label_en: string;
-}
-
-export interface DiskEntry {
-  name: string;
-  path: string;
-  size_bytes: number;
-  is_dir: boolean;
-  file_count: number;
-  dir_count: number;
-  modified_ms: number;
-  dev_tag: string | null;
-  is_protected: boolean;
-}
-
-export interface DiskScanSummary {
-  scan_id: number;
-  root_path: string;
-  total_bytes: number;
-  file_count: number;
-  dir_count: number;
-  skipped_count: number;
-  duration_ms: number;
-  volume_total_bytes: number;
-  volume_available_bytes: number;
-  cancelled: boolean;
-}
-
-export interface DiskChildrenResponse {
-  summary: DiskScanSummary;
-  current_path: string;
-  current_size_bytes: number;
-  current_file_count: number;
-  current_dir_count: number;
-  parent_path: string | null;
-  entries: DiskEntry[];
-}
-
-export interface DiskScanProgress {
-  scan_id: number;
-  phase: "scanning" | "done" | "cancelled" | "error" | string;
-  root_path: string;
-  scanned_files: number;
-  scanned_dirs: number;
-  scanned_bytes: number;
-  skipped_count: number;
-  current_path: string;
-  duration_ms: number;
-  error: string | null;
-}
-
-export interface TrashFailure {
-  path: string;
-  error: string;
-}
-
-export interface TrashResult {
-  moved_paths: string[];
-  freed_bytes: number;
-  failed: TrashFailure[];
-}
-
-export interface DiskAnalyzerSnapshot {
-  scanning: boolean;
-  active_root: string | null;
-  cached: DiskChildrenResponse | null;
 }
 
 export interface IphoneDevice {

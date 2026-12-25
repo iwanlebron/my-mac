@@ -2,7 +2,6 @@ mod ai_usage;
 mod airpods;
 mod autostart;
 mod brew;
-mod disk_analyzer;
 mod disk_bench;
 mod display;
 mod docker;
@@ -12,7 +11,6 @@ mod i18n;
 mod iphone;
 mod local_ai;
 mod metrics;
-mod processes;
 mod speedtest;
 mod tray;
 mod tray_icon;
@@ -148,6 +146,20 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn reveal_in_finder(path: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    if !p.exists() {
+        return Err(tr("文件或文件夹不存在", "File or folder does not exist").to_string());
+    }
+    std::process::Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(p)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
 }
@@ -172,8 +184,6 @@ pub fn run() {
     let brew_state = BrewState::new();
     let docker_state = DockerState::new();
     let go_state = GoState::new();
-    let process_state = processes::ProcessMonitorState::new();
-    let disk_analyzer_state = Arc::new(disk_analyzer::DiskAnalyzerState::new());
     let iphone_state = Arc::new(IphoneState::new());
     let airpods_state = Arc::new(AirPodsState::new());
     let local_ai_state = LocalAiState::new();
@@ -186,8 +196,6 @@ pub fn run() {
         .manage(brew_state)
         .manage(docker_state)
         .manage(go_state)
-        .manage(process_state)
-        .manage(disk_analyzer_state)
         .manage(iphone_state)
         .manage(airpods_state)
         .manage(local_ai_state)
@@ -196,6 +204,7 @@ pub fn run() {
             open_settings_window,
             reveal_settings_window,
             open_external_url,
+            reveal_in_finder,
             quit_app,
             set_window_theme,
             autostart::get_autostart_enabled,
@@ -205,9 +214,6 @@ pub fn run() {
             metrics::get_disk_history,
             metrics::get_tray_config,
             metrics::set_tray_config,
-            processes::get_processes_snapshot,
-            processes::terminate_process,
-            processes::terminate_process_group,
             tray::get_tray_dev_status,
             tray::refresh_tray_dev_status_cmd,
             tray::tray_toggle_brew_service,
@@ -218,14 +224,6 @@ pub fn run() {
             speedtest::cancel_speed_test,
             speedtest::get_speed_test_history,
             disk_bench::start_disk_bench,
-            disk_analyzer::get_disk_analyzer_presets,
-            disk_analyzer::get_disk_analyzer_state,
-            disk_analyzer::start_disk_scan,
-            disk_analyzer::cancel_disk_scan,
-            disk_analyzer::get_disk_analyzer_children,
-            disk_analyzer::pick_disk_analyzer_folder,
-            disk_analyzer::reveal_in_finder,
-            disk_analyzer::move_paths_to_trash,
             brew::get_brew_overview,
             brew::search_brew,
             brew::control_brew_service,
