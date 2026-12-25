@@ -10,6 +10,7 @@ mod env_path;
 mod go_versions;
 mod i18n;
 mod iphone;
+mod local_ai;
 mod metrics;
 mod processes;
 mod speedtest;
@@ -30,6 +31,7 @@ use docker::DockerState;
 use go_versions::GoState;
 use i18n::tr;
 use iphone::IphoneState;
+use local_ai::LocalAiState;
 use metrics::{HardwareSampler, MetricsState};
 use speedtest::SpeedTestState;
 use updater::UpdaterState;
@@ -174,8 +176,10 @@ pub fn run() {
     let disk_analyzer_state = Arc::new(disk_analyzer::DiskAnalyzerState::new());
     let iphone_state = Arc::new(IphoneState::new());
     let airpods_state = Arc::new(AirPodsState::new());
+    let local_ai_state = LocalAiState::new();
 
     let metrics_for_loop = Arc::clone(&metrics_state);
+    let local_ai_for_exit = Arc::clone(&local_ai_state);
 
     let app = tauri::Builder::default()
         .manage(metrics_state)
@@ -186,6 +190,7 @@ pub fn run() {
         .manage(disk_analyzer_state)
         .manage(iphone_state)
         .manage(airpods_state)
+        .manage(local_ai_state)
         .invoke_handler(tauri::generate_handler![
             open_main_window,
             open_settings_window,
@@ -248,6 +253,14 @@ pub fn run() {
             ai_usage::get_ai_quotas,
             ai_usage::get_ai_token_analytics,
             ai_usage::link_codex_cli_to_path,
+            local_ai::get_local_ai_overview,
+            local_ai::start_mlx_server,
+            local_ai::stop_mlx_server,
+            local_ai::pull_mlx_model,
+            local_ai::delete_mlx_model,
+            local_ai::install_mlx_lm,
+            local_ai::chat_local_ai,
+            local_ai::cancel_local_ai_chat,
             iphone::get_iphone_status,
             iphone::install_libimobiledevice,
             iphone::get_iphone_apps,
@@ -435,7 +448,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building MyMacPulse");
 
-    app.run(|app_handle, event| {
+    app.run(move |app_handle, event| {
+        if let RunEvent::Exit = event {
+            local_ai_for_exit.shutdown_sync();
+        }
         if let RunEvent::Reopen { .. } = event {
             ai_usage::nudge_auto_refresh_if_due(app_handle);
             if let Some(win) = app_handle.get_webview_window("main") {

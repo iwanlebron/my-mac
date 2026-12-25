@@ -7,6 +7,7 @@ import {
   Bot,
   Box,
   Code2,
+  Cpu,
   Gauge,
   HardDrive,
   Headphones,
@@ -25,13 +26,14 @@ import { HomebrewView } from "./views/HomebrewView";
 import { DockerView } from "./views/DockerView";
 import { GoVersionsView } from "./views/GoVersionsView";
 import { AiUsageView } from "./views/AiUsageView";
+import { LocalAiView } from "./views/LocalAiView";
 import { IphoneView } from "./views/IphoneView";
 import { AirPodsView } from "./views/AirPodsView";
 import { DisplayView } from "./views/DisplayView";
 import { SettingsView } from "./views/SettingsView";
 import { PopoverView } from "./views/PopoverView";
 
-type TabId = "hardware" | "processes" | "disk" | "network" | "homebrew" | "docker" | "go" | "ai" | "iphone" | "airpods" | "display";
+type TabId = "hardware" | "processes" | "disk" | "network" | "homebrew" | "docker" | "go" | "ai" | "local_ai" | "iphone" | "airpods" | "display";
 
 // Only monitoring tabs subscribe to live samples. Rust retains the last 60 while away.
 function MonitorView({
@@ -136,7 +138,7 @@ const MainLayout: React.FC = () => {
 
     const unlistenNav = listen<string>("app://navigate", (ev) => {
       const target = ev.payload as TabId;
-      if (["hardware", "processes", "disk", "network", "homebrew", "docker", "go", "ai", "iphone", "airpods", "display"].includes(target)) {
+      if (["hardware", "processes", "disk", "network", "homebrew", "docker", "go", "ai", "local_ai", "iphone", "airpods", "display"].includes(target)) {
         setActiveTab(target);
       }
     });
@@ -267,6 +269,12 @@ const MainLayout: React.FC = () => {
           icon: <Bot className="w-4 h-4" />,
           iconColor: "text-[var(--mac-purple-bar)]",
         },
+        {
+          id: "local_ai",
+          label: t("本地 AI"),
+          icon: <Cpu className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-accent)]",
+        },
       ],
     },
   ];
@@ -351,6 +359,7 @@ const MainLayout: React.FC = () => {
           {activeTab === "docker" && <DockerView />}
           {activeTab === "go" && <GoVersionsView />}
           {activeTab === "ai" && <AiUsageView />}
+          {activeTab === "local_ai" && <LocalAiView />}
           {activeTab === "iphone" && (
             <IphoneView
               snapshot={iphoneSnapshot}

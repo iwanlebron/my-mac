@@ -740,3 +740,56 @@ export interface GoToolsUpdateInfo {
   gotip_latest_cli_version: string | null;
   gotip_cli_update_available: boolean;
 }
+
+export interface LocalAiModel {
+  id: string;
+  size_bytes: number;
+  local_path: string;
+  last_modified_ms: number;
+  is_active: boolean;
+}
+
+export interface MlxServerStatus {
+  running: boolean;
+  pid: number | null;
+  model: string | null;
+  port: number;
+  endpoint: string;
+  memory_bytes: number;
+  managed_by_app: boolean;
+}
+
+export interface LocalAiOverview {
+  installed: boolean;
+  mlx_server_path: string | null;
+  mlx_generate_path: string | null;
+  uv_path: string | null;
+  cache_dir: string;
+  system_memory_bytes: number;
+  total_size_bytes: number;
+  models: LocalAiModel[];
+  server: MlxServerStatus;
+}
+
+export interface LocalAiLogEvent {
+  action: string;
+  line: string;
+  stream: string;
+  done: boolean;
+  exit_code: number | null;
+}
+
+export interface LocalAiChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface LocalAiChatDeltaEvent {
+  request_id: string;
+  delta: string;
+  done: boolean;
+  error: string | null;
+  ttft_ms: number | null;
+  tokens_per_sec: number | null;
+  total_tokens: number | null;
+}
