@@ -688,3 +688,55 @@ export interface DisplaySnapshot {
   externals: ExternalDisplay[];
   updated_at_ms: number;
 }
+
+export interface GoInstalledVersion {
+  version: string;
+  active: boolean;
+  binary_path: string;
+  size_bytes: number;
+}
+
+export interface GoTipInfo {
+  installed: boolean;
+  binary_path: string | null;
+  cli_version: string | null;
+  sdk_dir: string;
+  sdk_downloaded: boolean;
+  version_output: string | null;
+  size_bytes: number;
+}
+
+export interface GoOverview {
+  installed: boolean;
+  g_path: string | null;
+  g_version: string | null;
+  go_root: string;
+  go_path: string;
+  active_version: string | null;
+  go_version_output: string | null;
+  versions: GoInstalledVersion[];
+  total_size_bytes: number;
+  gotip: GoTipInfo;
+  error: string | null;
+}
+
+export interface GoRemoteVersions {
+  versions: string[];
+  latest: string | null;
+  include_unstable: boolean;
+}
+
+export interface GoLogEvent {
+  action: string;
+  line: string;
+  stream: string;
+  done: boolean;
+  exit_code: number | null;
+}
+
+export interface GoToolsUpdateInfo {
+  g_latest_version: string | null;
+  g_update_available: boolean;
+  gotip_latest_cli_version: string | null;
+  gotip_cli_update_available: boolean;
+}

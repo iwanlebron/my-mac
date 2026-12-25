@@ -21,6 +21,8 @@ pub fn augmented_path() -> String {
     let home = home_dir();
     let mut parts = vec![
         home.join(".local/bin").to_string_lossy().into_owned(),
+        home.join("go/bin").to_string_lossy().into_owned(),
+        home.join(".go/bin").to_string_lossy().into_owned(),
         "/opt/homebrew/bin".to_string(),
         "/opt/homebrew/sbin".to_string(),
         "/usr/local/bin".to_string(),

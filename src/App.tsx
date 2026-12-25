@@ -6,6 +6,7 @@ import {
   Activity,
   Bot,
   Box,
+  Code2,
   Gauge,
   HardDrive,
   Headphones,
@@ -22,6 +23,7 @@ import { ProcessesView } from "./views/ProcessesView";
 import { NetworkView } from "./views/NetworkView";
 import { HomebrewView } from "./views/HomebrewView";
 import { DockerView } from "./views/DockerView";
+import { GoVersionsView } from "./views/GoVersionsView";
 import { AiUsageView } from "./views/AiUsageView";
 import { IphoneView } from "./views/IphoneView";
 import { AirPodsView } from "./views/AirPodsView";
@@ -29,7 +31,7 @@ import { DisplayView } from "./views/DisplayView";
 import { SettingsView } from "./views/SettingsView";
 import { PopoverView } from "./views/PopoverView";
 
-type TabId = "hardware" | "processes" | "disk" | "network" | "homebrew" | "docker" | "ai" | "iphone" | "airpods" | "display";
+type TabId = "hardware" | "processes" | "disk" | "network" | "homebrew" | "docker" | "go" | "ai" | "iphone" | "airpods" | "display";
 
 // Only monitoring tabs subscribe to live samples. Rust retains the last 60 while away.
 function MonitorView({
@@ -134,7 +136,7 @@ const MainLayout: React.FC = () => {
 
     const unlistenNav = listen<string>("app://navigate", (ev) => {
       const target = ev.payload as TabId;
-      if (["hardware", "processes", "disk", "network", "homebrew", "docker", "ai", "iphone", "airpods", "display"].includes(target)) {
+      if (["hardware", "processes", "disk", "network", "homebrew", "docker", "go", "ai", "iphone", "airpods", "display"].includes(target)) {
         setActiveTab(target);
       }
     });
@@ -248,6 +250,12 @@ const MainLayout: React.FC = () => {
           icon: <Box className="w-4 h-4" />,
           iconColor: "text-[var(--mac-teal-bar)]",
         },
+        {
+          id: "go",
+          label: "Go",
+          icon: <Code2 className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-accent)]",
+        },
       ],
     },
     {
@@ -341,6 +349,7 @@ const MainLayout: React.FC = () => {
           {activeTab === "disk" && <DiskAnalyzerView />}
           {activeTab === "homebrew" && <HomebrewView />}
           {activeTab === "docker" && <DockerView />}
+          {activeTab === "go" && <GoVersionsView />}
           {activeTab === "ai" && <AiUsageView />}
           {activeTab === "iphone" && (
             <IphoneView

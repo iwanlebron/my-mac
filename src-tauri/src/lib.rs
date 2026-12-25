@@ -7,6 +7,7 @@ mod disk_bench;
 mod display;
 mod docker;
 mod env_path;
+mod go_versions;
 mod i18n;
 mod iphone;
 mod metrics;
@@ -26,6 +27,7 @@ use airpods::AirPodsState;
 use brew::BrewState;
 use display::DisplayState;
 use docker::DockerState;
+use go_versions::GoState;
 use i18n::tr;
 use iphone::IphoneState;
 use metrics::{HardwareSampler, MetricsState};
@@ -167,6 +169,7 @@ pub fn run() {
     i18n::apply(metrics_state.tray_config.lock().unwrap().language);
     let brew_state = BrewState::new();
     let docker_state = DockerState::new();
+    let go_state = GoState::new();
     let process_state = processes::ProcessMonitorState::new();
     let disk_analyzer_state = Arc::new(disk_analyzer::DiskAnalyzerState::new());
     let iphone_state = Arc::new(IphoneState::new());
@@ -178,6 +181,7 @@ pub fn run() {
         .manage(metrics_state)
         .manage(brew_state)
         .manage(docker_state)
+        .manage(go_state)
         .manage(process_state)
         .manage(disk_analyzer_state)
         .manage(iphone_state)
@@ -235,6 +239,11 @@ pub fn run() {
             docker::remove_docker_image,
             docker::remove_docker_volume,
             docker::prune_docker,
+            go_versions::get_go_overview,
+            go_versions::get_go_remote_versions,
+            go_versions::check_go_tools_updates,
+            go_versions::set_go_version,
+            go_versions::run_go_task,
             ai_usage::get_cached_ai_quotas,
             ai_usage::get_ai_quotas,
             ai_usage::get_ai_token_analytics,
