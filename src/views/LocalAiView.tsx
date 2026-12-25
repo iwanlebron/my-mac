@@ -6,6 +6,7 @@ import {
   Check,
   Cpu,
   Download,
+  ExternalLink,
   HardDrive,
   Loader2,
   MessageSquare,
@@ -1012,6 +1013,17 @@ export const LocalAiView: React.FC = () => {
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            onClick={() =>
+                              invoke("open_external_url", {
+                                url: `https://huggingface.co/${m.id}`,
+                              }).catch(() => {})
+                            }
+                            className="mac-btn-secondary px-2 text-[11px]"
+                            title={t("在 Hugging Face 中打开")}
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                          </button>
                           {!m.is_active && (
                             <button
                               onClick={() => handleStartServer(m.id)}
@@ -1059,8 +1071,22 @@ export const LocalAiView: React.FC = () => {
               {/* Downloadable Models */}
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-[11px] font-semibold text-[var(--mac-text-tertiary)]">
-                    {t("可下载模型")}
+                  <div className="flex items-center gap-2">
+                    <div className="text-[11px] font-semibold text-[var(--mac-text-tertiary)]">
+                      {t("可下载模型")}
+                    </div>
+                    <button
+                      onClick={() =>
+                        invoke("open_external_url", {
+                          url: "https://huggingface.co/mlx-community",
+                        }).catch(() => {})
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] text-[var(--mac-accent)] hover:underline cursor-pointer"
+                      title="https://huggingface.co/mlx-community"
+                    >
+                      <span>Hugging Face</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
                   </div>
                   <div className="mac-segmented">
                     {(
@@ -1118,6 +1144,18 @@ export const LocalAiView: React.FC = () => {
                           <p className="text-[11px] text-[var(--mac-text-secondary)] leading-relaxed">
                             {t(rec.descKey)}
                           </p>
+                          <button
+                            onClick={() =>
+                              invoke("open_external_url", {
+                                url: `https://huggingface.co/${rec.id}`,
+                              }).catch(() => {})
+                            }
+                            className="inline-flex items-center gap-1 max-w-full text-[10px] font-mono text-[var(--mac-accent)]/85 hover:text-[var(--mac-accent)] hover:underline cursor-pointer"
+                            title={`https://huggingface.co/${rec.id}`}
+                          >
+                            <span className="truncate">huggingface.co/{rec.id}</span>
+                            <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                          </button>
                         </div>
 
                         <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--mac-divider)]">
@@ -1157,8 +1195,21 @@ export const LocalAiView: React.FC = () => {
 
                 {/* Custom HF Repo Input */}
                 <div className="pt-2 space-y-1.5">
-                  <div className="text-[11px] font-medium text-[var(--mac-text-tertiary)]">
-                    {t("自定义模型仓库")}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[11px] font-medium text-[var(--mac-text-tertiary)]">
+                      {t("自定义模型仓库")}
+                    </div>
+                    <button
+                      onClick={() =>
+                        invoke("open_external_url", {
+                          url: "https://huggingface.co/mlx-community",
+                        }).catch(() => {})
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] text-[var(--mac-accent)] hover:underline cursor-pointer"
+                    >
+                      <span>{t("浏览更多 MLX 模型")}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
                   </div>
                   <div className="flex items-center gap-2">
                     <input

@@ -684,4 +684,6 @@ export const english = {
   "暂无历史会话": "No chat history yet",
   "删除此会话": "Delete chat",
   "未命名对话": "Untitled Chat",
+  "在 Hugging Face 中打开": "Open on Hugging Face",
+  "浏览更多 MLX 模型": "Browse MLX Models",
 };
