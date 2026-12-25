@@ -6,6 +6,8 @@ import {
   Activity,
   Bot,
   Box,
+  Braces,
+  ClipboardList,
   Code2,
   Cpu,
   Gauge,
@@ -26,10 +28,12 @@ import { LocalAiView } from "./views/LocalAiView";
 import { IphoneView } from "./views/IphoneView";
 import { AirPodsView } from "./views/AirPodsView";
 import { DisplayView } from "./views/DisplayView";
+import { ClipboardView } from "./views/ClipboardView";
+import { ConverterTab, ConverterView } from "./views/ConverterView";
 import { SettingsView } from "./views/SettingsView";
 import { PopoverView } from "./views/PopoverView";
 
-type TabId = "hardware" | "network" | "homebrew" | "docker" | "go" | "ai" | "local_ai" | "iphone" | "airpods" | "display";
+type TabId = "hardware" | "network" | "homebrew" | "docker" | "go" | "ai" | "local_ai" | "iphone" | "airpods" | "display" | "clipboard" | "converter";
 
 // Only monitoring tabs subscribe to live samples. Rust retains the last 60 while away.
 function MonitorView({
@@ -77,6 +81,11 @@ const MainLayout: React.FC = () => {
   const [airpodsRefreshing, setAirpodsRefreshing] = useState(false);
   const [displaySnapshot, setDisplaySnapshot] = useState<DisplaySnapshot | null>(null);
   const [displayRefreshing, setDisplayRefreshing] = useState(false);
+  const [converterPayload, setConverterPayload] = useState<{
+    mode: ConverterTab;
+    content: string;
+    nonce: number;
+  } | null>(null);
 
   const refreshIphone = async () => {
     setIphoneRefreshing(true);
@@ -132,7 +141,7 @@ const MainLayout: React.FC = () => {
 
     const unlistenNav = listen<string>("app://navigate", (ev) => {
       const target = ev.payload as TabId;
-      if (["hardware", "network", "homebrew", "docker", "go", "ai", "local_ai", "iphone", "airpods", "display"].includes(target)) {
+      if (["hardware", "network", "homebrew", "docker", "go", "ai", "local_ai", "iphone", "airpods", "display", "clipboard", "converter"].includes(target)) {
         setActiveTab(target);
       }
     });
@@ -259,6 +268,23 @@ const MainLayout: React.FC = () => {
         },
       ],
     },
+    {
+      title: t("系统效率"),
+      items: [
+        {
+          id: "clipboard",
+          label: t("剪贴板历史"),
+          icon: <ClipboardList className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-orange-bar)]",
+        },
+        {
+          id: "converter",
+          label: t("编码转换"),
+          icon: <Braces className="w-4 h-4" />,
+          iconColor: "text-[var(--mac-teal-bar)]",
+        },
+      ],
+    },
   ];
 
   const allItems = navGroups.flatMap((g) => g.items);
@@ -362,6 +388,15 @@ const MainLayout: React.FC = () => {
               refreshing={displayRefreshing}
             />
           )}
+          {activeTab === "clipboard" && (
+            <ClipboardView
+              onSendToConverter={(mode, content) => {
+                setConverterPayload({ mode, content, nonce: Date.now() });
+                setActiveTab("converter");
+              }}
+            />
+          )}
+          {activeTab === "converter" && <ConverterView initialPayload={converterPayload} />}
         </div>
       </main>
     </div>

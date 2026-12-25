@@ -2,6 +2,7 @@ mod ai_usage;
 mod airpods;
 mod autostart;
 mod brew;
+mod clipboard;
 mod disk_bench;
 mod display;
 mod docker;
@@ -24,6 +25,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuil
 use ai_usage::AiUsageState;
 use airpods::AirPodsState;
 use brew::BrewState;
+use clipboard::ClipboardState;
 use display::DisplayState;
 use docker::DockerState;
 use go_versions::GoState;
@@ -224,6 +226,10 @@ pub fn run() {
             speedtest::cancel_speed_test,
             speedtest::get_speed_test_history,
             disk_bench::start_disk_bench,
+            clipboard::get_clipboard_history,
+            clipboard::copy_clipboard_entry,
+            clipboard::delete_clipboard_entry,
+            clipboard::clear_clipboard_history,
             brew::get_brew_overview,
             brew::search_brew,
             brew::control_brew_service,
@@ -292,6 +298,7 @@ pub fn run() {
             app.manage(UpdaterState::new(app.path().app_cache_dir().ok()));
             app.manage(SpeedTestState::new(app.path().app_data_dir().ok()));
             app.manage(Arc::new(DisplayState::new(app.path().app_data_dir().ok())));
+            app.manage(Arc::new(ClipboardState::new(app.path().app_data_dir().ok())));
             app.manage(disk_bench::DiskBenchState::new());
             // Attach native macOS Application Menu with "设置… (⌘,)" and "检查更新…"
             if let Ok(menu) = Menu::default(app.handle()) {
@@ -406,6 +413,9 @@ pub fn run() {
 
             // Watch external displays (DDC/CI & built-in brightness sync)
             display::spawn_monitor_loop(app.handle().clone());
+
+            // Watch macOS pasteboard changes (keep latest 10 entries)
+            clipboard::spawn_monitor_loop(app.handle().clone());
 
             Ok(())
         })

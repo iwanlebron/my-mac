@@ -690,3 +690,15 @@ export interface RemoteMlxModel {
   estimated_ram_gb: number | null;
   params_label: string | null;
 }
+
+export interface ClipboardEntry {
+  id: string;
+  kind: "text" | "files" | string;
+  file_category?: "video" | "image" | "audio" | "folder" | "file" | string | null;
+  file_paths?: string[];
+  total_size_bytes?: number;
+  content: string;
+  created_at_ms: number;
+  char_count: number;
+  line_count: number;
+}
