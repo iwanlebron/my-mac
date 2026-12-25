@@ -27,6 +27,7 @@ import {
   LocalAiChatMessage,
   LocalAiLogEvent,
   LocalAiOverview,
+  RemoteMlxModel,
 } from "../types";
 import { TerminalDrawer, type TerminalHandle } from "../components/TerminalDrawer";
 
@@ -88,7 +89,7 @@ type EndpointPreset = "mlx" | "custom";
 
 const DEFAULT_MLX_ENDPOINT = "http://127.0.0.1:8080/v1";
 
-type ModelCategory = "all" | "light" | "general" | "coding" | "reasoning";
+type ModelCategory = "all" | "trending" | "light" | "general" | "coding" | "reasoning";
 
 interface CatalogModel {
   id: string;
@@ -97,120 +98,131 @@ interface CatalogModel {
   params: string;
   sizeHint: string;
   ramGb: number;
-  category: Exclude<ModelCategory, "all">;
+  category: Exclude<ModelCategory, "all" | "trending">;
   descKey:
-    | "毫秒级响应，极低占用，适合快速验证"
-    | "中英文均衡，后台常驻几乎无感"
-    | "Meta 轻量模型，英文问答与总结极快"
-    | "综合能力与速度兼得，日常甜点主力"
-    | "专注代码生成、排错与重构，开发者首选"
-    | "带思维链的本地推理模型，逻辑分析强"
-    | "Google 出品，文风自然，适合写作与翻译"
-    | "高质量中文与复杂任务主力，24GB 流畅运行"
-    | "本地最强梯队编程模型，复杂代码能力出色"
-    | "高阶本地深度思考，数学与架构分析突出";
+    | "最新 Qwen3.5 超轻极速版，毫秒级响应"
+    | "最新 4B 全能小钢炮，后台常驻无感"
+    | "Google 最新 Gemma 4 端侧模型，轻快精准"
+    | "MLX 社区最火 9B 主力，速度与质量兼得"
+    | "原生支持思考与快速双模式切换"
+    | "Google QAT 感知量化 12B，写作翻译出色"
+    | "24GB 机型高画质旗舰主力，复杂任务稳健"
+    | "新版 DeepSeek-R1-0528 蒸馏推理模型"
+    | "Mistral 新一代代码 Agent 模型，工程能力强"
+    | "MoE 架构仅激活 3B 参数，24GB 编程飞快"
+    | "社区顶流 27B 新旗舰，24GB 可跑顶配";
 }
 
 const DOWNLOADABLE_MODELS: CatalogModel[] = [
   {
-    id: "mlx-community/Qwen2.5-0.5B-Instruct-4bit",
-    title: "Qwen2.5 0.5B",
+    id: "mlx-community/Qwen3.5-0.8B-4bit",
+    title: "Qwen3.5 0.8B",
     vendor: "Alibaba",
-    params: "0.5B · 4-bit",
-    sizeHint: "~290 MB",
+    params: "0.8B · 4-bit",
+    sizeHint: "~0.5 GB",
     ramGb: 1,
     category: "light",
-    descKey: "毫秒级响应，极低占用，适合快速验证",
+    descKey: "最新 Qwen3.5 超轻极速版，毫秒级响应",
   },
   {
-    id: "mlx-community/Qwen2.5-3B-Instruct-4bit",
-    title: "Qwen2.5 3B",
+    id: "mlx-community/Qwen3.5-4B-MLX-4bit",
+    title: "Qwen3.5 4B",
     vendor: "Alibaba",
-    params: "3B · 4-bit",
-    sizeHint: "~1.8 GB",
-    ramGb: 3,
+    params: "4B · 4-bit",
+    sizeHint: "~2.4 GB",
+    ramGb: 4,
     category: "light",
-    descKey: "中英文均衡，后台常驻几乎无感",
+    descKey: "最新 4B 全能小钢炮，后台常驻无感",
   },
   {
-    id: "mlx-community/Llama-3.2-3B-Instruct-4bit",
-    title: "Llama 3.2 3B",
-    vendor: "Meta",
-    params: "3B · 4-bit",
-    sizeHint: "~1.8 GB",
-    ramGb: 3,
-    category: "light",
-    descKey: "Meta 轻量模型，英文问答与总结极快",
-  },
-  {
-    id: "mlx-community/Qwen2.5-7B-Instruct-4bit",
-    title: "Qwen2.5 7B",
-    vendor: "Alibaba",
-    params: "7B · 4-bit",
-    sizeHint: "~4.4 GB",
-    ramGb: 6,
-    category: "general",
-    descKey: "综合能力与速度兼得，日常甜点主力",
-  },
-  {
-    id: "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit",
-    title: "Qwen2.5 Coder 7B",
-    vendor: "Alibaba",
-    params: "7B · 4-bit",
-    sizeHint: "~4.4 GB",
-    ramGb: 6,
-    category: "coding",
-    descKey: "专注代码生成、排错与重构，开发者首选",
-  },
-  {
-    id: "mlx-community/DeepSeek-R1-Distill-Qwen-7B-4bit",
-    title: "DeepSeek R1 7B",
-    vendor: "DeepSeek",
-    params: "7B · 4-bit",
-    sizeHint: "~4.4 GB",
-    ramGb: 6,
-    category: "reasoning",
-    descKey: "带思维链的本地推理模型，逻辑分析强",
-  },
-  {
-    id: "mlx-community/gemma-2-9b-it-4bit",
-    title: "Gemma 2 9B",
+    id: "mlx-community/gemma-4-e4b-it-4bit",
+    title: "Gemma 4 E4B",
     vendor: "Google",
+    params: "4B · 4-bit",
+    sizeHint: "~2.6 GB",
+    ramGb: 4,
+    category: "light",
+    descKey: "Google 最新 Gemma 4 端侧模型，轻快精准",
+  },
+  {
+    id: "mlx-community/Qwen3.5-9B-MLX-4bit",
+    title: "Qwen3.5 9B",
+    vendor: "Alibaba",
     params: "9B · 4-bit",
-    sizeHint: "~5.4 GB",
-    ramGb: 8,
+    sizeHint: "~5.2 GB",
+    ramGb: 7,
     category: "general",
-    descKey: "Google 出品，文风自然，适合写作与翻译",
+    descKey: "MLX 社区最火 9B 主力，速度与质量兼得",
   },
   {
-    id: "mlx-community/Qwen2.5-14B-Instruct-4bit",
-    title: "Qwen2.5 14B",
+    id: "mlx-community/Qwen3-8B-4bit",
+    title: "Qwen3 8B",
+    vendor: "Alibaba",
+    params: "8B · 4-bit",
+    sizeHint: "~4.6 GB",
+    ramGb: 6,
+    category: "general",
+    descKey: "原生支持思考与快速双模式切换",
+  },
+  {
+    id: "mlx-community/gemma-3-12b-it-qat-4bit",
+    title: "Gemma 3 12B QAT",
+    vendor: "Google",
+    params: "12B · 4-bit",
+    sizeHint: "~7.0 GB",
+    ramGb: 9,
+    category: "general",
+    descKey: "Google QAT 感知量化 12B，写作翻译出色",
+  },
+  {
+    id: "mlx-community/Qwen3-14B-4bit",
+    title: "Qwen3 14B",
     vendor: "Alibaba",
     params: "14B · 4-bit",
-    sizeHint: "~8.5 GB",
+    sizeHint: "~8.2 GB",
     ramGb: 11,
     category: "general",
-    descKey: "高质量中文与复杂任务主力，24GB 流畅运行",
+    descKey: "24GB 机型高画质旗舰主力，复杂任务稳健",
   },
   {
-    id: "mlx-community/Qwen2.5-Coder-14B-Instruct-4bit",
-    title: "Qwen2.5 Coder 14B",
-    vendor: "Alibaba",
-    params: "14B · 4-bit",
-    sizeHint: "~8.5 GB",
-    ramGb: 11,
-    category: "coding",
-    descKey: "本地最强梯队编程模型，复杂代码能力出色",
-  },
-  {
-    id: "mlx-community/DeepSeek-R1-Distill-Qwen-14B-4bit",
-    title: "DeepSeek R1 14B",
+    id: "mlx-community/DeepSeek-R1-0528-Qwen3-8B-4bit",
+    title: "DeepSeek R1-0528 8B",
     vendor: "DeepSeek",
-    params: "14B · 4-bit",
-    sizeHint: "~8.5 GB",
-    ramGb: 11,
+    params: "8B · 4-bit",
+    sizeHint: "~4.6 GB",
+    ramGb: 6,
     category: "reasoning",
-    descKey: "高阶本地深度思考，数学与架构分析突出",
+    descKey: "新版 DeepSeek-R1-0528 蒸馏推理模型",
+  },
+  {
+    id: "mlx-community/Devstral-Small-2-24B-Instruct-2512-4bit",
+    title: "Devstral Small 2 24B",
+    vendor: "Mistral",
+    params: "24B · 4-bit",
+    sizeHint: "~14.0 GB",
+    ramGb: 16,
+    category: "coding",
+    descKey: "Mistral 新一代代码 Agent 模型，工程能力强",
+  },
+  {
+    id: "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit",
+    title: "Qwen3 Coder 30B-A3B",
+    vendor: "Alibaba",
+    params: "30B MoE · 4-bit",
+    sizeHint: "~17.0 GB",
+    ramGb: 19,
+    category: "coding",
+    descKey: "MoE 架构仅激活 3B 参数，24GB 编程飞快",
+  },
+  {
+    id: "mlx-community/Qwen3.8-27B-4bit",
+    title: "Qwen3.8 27B",
+    vendor: "Alibaba",
+    params: "27B · 4-bit",
+    sizeHint: "~15.5 GB",
+    ramGb: 18,
+    category: "reasoning",
+    descKey: "社区顶流 27B 新旗舰，24GB 可跑顶配",
   },
 ];
 
@@ -232,8 +244,30 @@ export const LocalAiView: React.FC = () => {
 
   const [modelsOpen, setModelsOpen] = useState(false);
   const [modelCategory, setModelCategory] = useState<ModelCategory>("all");
+  const [trendingModels, setTrendingModels] = useState<RemoteMlxModel[] | null>(null);
+  const [trendingLoading, setTrendingLoading] = useState(false);
+  const [trendingError, setTrendingError] = useState<string | null>(null);
   const [pullInput, setPullInput] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+
+  const loadTrendingModels = async () => {
+    setTrendingLoading(true);
+    setTrendingError(null);
+    try {
+      const list = await invoke<RemoteMlxModel[]>("fetch_latest_mlx_models");
+      setTrendingModels(list);
+    } catch (e) {
+      setTrendingError(`${t("拉取最新模型失败:")} ${e}`);
+    } finally {
+      setTrendingLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (modelsOpen && modelCategory === "trending" && trendingModels === null && !trendingLoading) {
+      loadTrendingModels();
+    }
+  }, [modelsOpen, modelCategory]);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [sessions, setSessions] = useState<ChatSession[]>(() => loadSavedSessions());
@@ -1092,6 +1126,7 @@ export const LocalAiView: React.FC = () => {
                     {(
                       [
                         { id: "all", label: t("全部") },
+                        { id: "trending", label: t("实时最新") },
                         { id: "light", label: t("轻量极速") },
                         { id: "general", label: t("日常主力") },
                         { id: "coding", label: t("代码编程") },
@@ -1101,7 +1136,7 @@ export const LocalAiView: React.FC = () => {
                       <button
                         key={cat.id}
                         onClick={() => setModelCategory(cat.id)}
-                        className={`mac-segment-btn text-[11px] px-2.5 py-0.5 ${
+                        className={`mac-segment-btn text-[11px] px-2 py-0.5 ${
                           modelCategory === cat.id ? "mac-segment-btn-active" : ""
                         }`}
                       >
@@ -1111,7 +1146,112 @@ export const LocalAiView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* 2-Column Model Cards */}
+                {/* Live Trending Models OR Curated 2-Column Model Cards */}
+                {modelCategory === "trending" ? (
+                  <div className="space-y-2.5">
+                    {trendingLoading ? (
+                      <div className="mac-subcard py-10 flex items-center justify-center gap-2 text-[12px] text-[var(--mac-text-tertiary)]">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>{t("正在从 Hugging Face 拉取最新热门 MLX 模型...")}</span>
+                      </div>
+                    ) : trendingError ? (
+                      <div className="mac-subcard p-4 flex items-center justify-between gap-2 text-[12px]">
+                        <span style={{ color: "var(--mac-red)" }}>{trendingError}</span>
+                        <button onClick={loadTrendingModels} className="mac-btn-secondary text-[11px]">
+                          {t("重试")}
+                        </button>
+                      </div>
+                    ) : !trendingModels || trendingModels.length === 0 ? (
+                      <div className="mac-subcard py-8 text-center text-[12px] text-[var(--mac-text-tertiary)]">
+                        {t("暂无适配本机内存的在线趋势模型")}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {trendingModels.map((rm) => {
+                          const already = installedSet.has(rm.id);
+                          const pullingThis = busyAction === `pull:${rm.id}`;
+                          const fit = rm.estimated_ram_gb ? getFitBadge(rm.estimated_ram_gb) : null;
+                          const shortTitle = rm.id.replace("mlx-community/", "");
+                          return (
+                            <div
+                              key={rm.id}
+                              className="mac-subcard p-3 flex flex-col justify-between gap-2 border border-transparent hover:border-[var(--mac-border)] transition"
+                            >
+                              <div className="space-y-1">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-[12.5px] font-semibold text-[var(--mac-text)] truncate">
+                                      {shortTitle}
+                                    </div>
+                                    <div className="text-[10px] text-[var(--mac-text-tertiary)] tabular-nums">
+                                      {rm.params_label ?? "4-bit"} · ↓ {rm.downloads.toLocaleString()} · ♥ {rm.likes}
+                                    </div>
+                                  </div>
+                                  {fit && (
+                                    <span
+                                      className="px-1.5 py-0.5 rounded-full text-[10px] font-medium shrink-0"
+                                      style={{ background: fit.bg, color: fit.color }}
+                                    >
+                                      {fit.label}
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  onClick={() =>
+                                    invoke("open_external_url", {
+                                      url: `https://huggingface.co/${rm.id}`,
+                                    }).catch(() => {})
+                                  }
+                                  className="inline-flex items-center gap-1 max-w-full text-[10px] font-mono text-[var(--mac-accent)]/85 hover:text-[var(--mac-accent)] hover:underline cursor-pointer"
+                                  title={`https://huggingface.co/${rm.id}`}
+                                >
+                                  <span className="truncate">huggingface.co/{rm.id}</span>
+                                  <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                                </button>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--mac-divider)]">
+                                <span className="text-[10.5px] text-[var(--mac-text-tertiary)] tabular-nums">
+                                  {rm.estimated_size_gb != null
+                                    ? `~${rm.estimated_size_gb} GB`
+                                    : "4-bit"}
+                                  {rm.estimated_ram_gb != null
+                                    ? ` · ${t("需内存")} ~${rm.estimated_ram_gb} GB`
+                                    : ""}
+                                </span>
+                                {already ? (
+                                  <span
+                                    className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md"
+                                    style={{
+                                      background: "var(--mac-green-soft)",
+                                      color: "var(--mac-green)",
+                                    }}
+                                  >
+                                    <Check className="w-3 h-3" />
+                                    {t("已下载")}
+                                  </span>
+                                ) : (
+                                  <button
+                                    onClick={() => handlePullModel(rm.id)}
+                                    disabled={busyAction !== null}
+                                    className="mac-btn-primary text-[11px] px-2.5 py-1"
+                                  >
+                                    {pullingThis ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Download className="w-3 h-3" />
+                                    )}
+                                    <span>{pullingThis ? t("下载中...") : t("下载")}</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {filteredCatalog.map((rec) => {
                     const already = installedSet.has(rec.id);
@@ -1192,6 +1332,7 @@ export const LocalAiView: React.FC = () => {
                     );
                   })}
                 </div>
+                )}
 
                 {/* Custom HF Repo Input */}
                 <div className="pt-2 space-y-1.5">

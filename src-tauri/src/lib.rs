@@ -261,6 +261,7 @@ pub fn run() {
             local_ai::install_mlx_lm,
             local_ai::chat_local_ai,
             local_ai::cancel_local_ai_chat,
+            local_ai::fetch_latest_mlx_models,
             iphone::get_iphone_status,
             iphone::install_libimobiledevice,
             iphone::get_iphone_apps,

@@ -793,3 +793,12 @@ export interface LocalAiChatDeltaEvent {
   tokens_per_sec: number | null;
   total_tokens: number | null;
 }
+
+export interface RemoteMlxModel {
+  id: string;
+  downloads: number;
+  likes: number;
+  estimated_size_gb: number | null;
+  estimated_ram_gb: number | null;
+  params_label: string | null;
+}

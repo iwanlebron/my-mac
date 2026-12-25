@@ -70,6 +70,16 @@ pub struct LocalAiChatDeltaEvent {
     pub total_tokens: Option<u64>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct RemoteMlxModel {
+    pub id: String,
+    pub downloads: u64,
+    pub likes: u64,
+    pub estimated_size_gb: Option<f64>,
+    pub estimated_ram_gb: Option<u32>,
+    pub params_label: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 struct ManagedServer {
     pid: u32,
@@ -1084,4 +1094,128 @@ pub async fn chat_local_ai(
     });
 
     Ok(())
+}
+
+fn parse_params_b(model_id: &str) -> Option<f64> {
+    let lower = model_id.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let prev_ok = i == 0
+                || matches!(bytes[i - 1], b'-' | b'_' | b'/' | b'e' | b'a');
+            let start = i;
+            let mut has_dot = false;
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || (!has_dot && bytes[i] == b'.')) {
+                if bytes[i] == b'.' {
+                    has_dot = true;
+                }
+                i += 1;
+            }
+            if prev_ok && i < bytes.len() && bytes[i] == b'b' {
+                let next_ok = i + 1 == bytes.len()
+                    || matches!(bytes[i + 1], b'-' | b'_' | b'.' | b'/');
+                if next_ok {
+                    if start > 0 && bytes[start - 1] == b'a' {
+                        i += 1;
+                        continue;
+                    }
+                    if let Ok(val) = lower[start..i].parse::<f64>() {
+                        if (0.3..=1000.0).contains(&val) {
+                            return Some(val);
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn fetch_latest_mlx_models() -> Result<Vec<RemoteMlxModel>, String> {
+    let url = "https://huggingface.co/api/models?author=mlx-community&sort=trendingScore&direction=-1&limit=60";
+    let output = tokio::process::Command::new("/usr/bin/curl")
+        .args(["-sS", "--max-time", "10", url])
+        .output()
+        .await
+        .map_err(|e| format!("{}: {e}", tr("拉取最新模型失败", "Failed to fetch latest models")))?;
+
+    if !output.status.success() {
+        return Err(tr("无法连接 Hugging Face 获取最新模型列表", "Could not reach Hugging Face API").to_string());
+    }
+
+    let raw: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("{}: {e}", tr("解析模型列表失败", "Failed to parse model list")))?;
+
+    let sys_mem_gb = (system_total_memory_bytes() as f64) / (1024.0 * 1024.0 * 1024.0);
+    let excluded = [
+        "whisper", "tts", "asr", "audio", "flux", "embed", "rerank", "ocr",
+        "vl-", "-vl", "vision", "chatterbox", "kokoro", "speech", "music",
+        "abliterated", "uncensored", "unbound",
+    ];
+
+    let mut items: Vec<(bool, f64, RemoteMlxModel)> = Vec::new();
+    for entry in raw {
+        let Some(id) = entry.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let lower = id.to_ascii_lowercase();
+        if !lower.contains("4bit") {
+            continue;
+        }
+        if excluded.iter().any(|kw| lower.contains(kw)) {
+            continue;
+        }
+        let downloads = entry.get("downloads").and_then(|v| v.as_u64()).unwrap_or(0);
+        let likes = entry.get("likes").and_then(|v| v.as_u64()).unwrap_or(0);
+        let trend = entry.get("trendingScore").and_then(|v| v.as_f64()).unwrap_or(0.0);
+
+        let params_b = parse_params_b(id);
+        let (est_size_gb, est_ram_gb, params_label) = match params_b {
+            Some(p) => {
+                let size = (p * 0.56 * 10.0).round() / 10.0;
+                let ram = ((size * 1.2 + 1.0).ceil() as u32).max(1);
+                let label = if (p - p.round()).abs() < 0.05 {
+                    format!("{}B · 4-bit", p.round() as u32)
+                } else {
+                    format!("{p}B · 4-bit")
+                };
+                (Some(size), Some(ram), Some(label))
+            }
+            None => (None, None, Some("4-bit".to_string())),
+        };
+
+        let fits = est_ram_gb
+            .map(|r| sys_mem_gb <= 0.0 || (r as f64) <= sys_mem_gb * 0.85)
+            .unwrap_or(true);
+
+        if let Some(r) = est_ram_gb {
+            if sys_mem_gb > 0.0 && (r as f64) > sys_mem_gb * 1.25 {
+                continue;
+            }
+        }
+
+        items.push((
+            fits,
+            trend,
+            RemoteMlxModel {
+                id: id.to_string(),
+                downloads,
+                likes,
+                estimated_size_gb: est_size_gb,
+                estimated_ram_gb: est_ram_gb,
+                params_label,
+            },
+        ));
+    }
+
+    items.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| b.2.downloads.cmp(&a.2.downloads))
+    });
+
+    Ok(items.into_iter().take(16).map(|(_, _, m)| m).collect())
 }
